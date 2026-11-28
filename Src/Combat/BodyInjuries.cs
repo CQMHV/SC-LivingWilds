@@ -20,7 +20,7 @@ internal enum InjuryRegion : byte
 internal readonly record struct InjurySnapshot(
     float Head, float Torso, float LeftArm, float RightArm, float LowerBody, byte DamagedMask)
 {
-    private const float FullIntegrity = 100f;
+    internal const float FullIntegrity = 100f;
     private const float DamagedRecoveryThreshold = 50f;
     private const int ValidMask = (1 << (int)InjuryRegion.LowerBody) - 1;
 
@@ -70,6 +70,11 @@ internal readonly record struct InjurySnapshot(
         return changed with { DamagedMask = damage };
     }
 
+    internal bool HasRecoverableRegions =>
+        CanRecover(InjuryRegion.Head) || CanRecover(InjuryRegion.Torso) ||
+        CanRecover(InjuryRegion.LeftArm) || CanRecover(InjuryRegion.RightArm) ||
+        CanRecover(InjuryRegion.LowerBody);
+
     internal InjurySnapshot RecoverNaturally(float amount) =>
         RecoverRegionNaturally(InjuryRegion.Head, amount)
             .RecoverRegionNaturally(InjuryRegion.Torso, amount)
@@ -77,8 +82,10 @@ internal readonly record struct InjurySnapshot(
             .RecoverRegionNaturally(InjuryRegion.RightArm, amount)
             .RecoverRegionNaturally(InjuryRegion.LowerBody, amount);
 
+    private bool CanRecover(InjuryRegion region) => Integrity(region) < FullIntegrity && !IsDamaged(region);
+
     private InjurySnapshot RecoverRegionNaturally(InjuryRegion region, float amount) =>
-        IsDamaged(region) ? this : ChangeIntegrity(region, amount);
+        CanRecover(region) ? ChangeIntegrity(region, amount) : this;
 
     private bool IsValidRegion(InjuryRegion region)
     {
@@ -95,7 +102,10 @@ internal readonly record struct InjurySnapshot(
 internal sealed class BodyInjuries
 {
     private const float IntegrityPerFullHealth = 300f;
-    private const float IntegrityRecoveryPerSecond = 0.5f;
+    // Use the native regeneration rates independently of the player's actual health gain.
+    private const float AwakeRecovery = InjurySnapshot.FullIntegrity / 900f;
+    private const float SleepingRecovery = InjurySnapshot.FullIntegrity / 600f;
+    private const float HarmlessRecovery = InjurySnapshot.FullIntegrity / 60f;
 
     private readonly LivingWildsWorld _world;
     private readonly WorkType _mode;
@@ -171,12 +181,14 @@ internal sealed class BodyInjuries
         // A loaded player can have a saved head or torso injury before the first hit.
         if (state.Snapshot.IsDamaged(InjuryRegion.Head) || state.Snapshot.IsDamaged(InjuryRegion.Torso))
             InjuryEffects.ClampHealth(player);
-
-        float elapsed = _gameInfo.TotalElapsedGameTimeDelta;
-        if (elapsed <= 0f || !CanRecover(player))
+        if (!state.Snapshot.HasRecoverableRegions)
             return;
 
-        InjurySnapshot next = state.Snapshot.RecoverNaturally(elapsed * IntegrityRecoveryPerSecond);
+        float amount = NaturalRecoveryRate(player) * _gameInfo.TotalElapsedGameTimeDelta;
+        if (!float.IsFinite(amount) || amount <= 0f)
+            return;
+
+        InjurySnapshot next = state.Snapshot.RecoverNaturally(amount);
         if (next == state.Snapshot)
             return;
         if (next == InjurySnapshot.Healthy)
@@ -186,17 +198,16 @@ internal sealed class BodyInjuries
         _dirty = true;
     }
 
-    private bool CanRecover(ComponentPlayer player)
+    private float NaturalRecoveryRate(ComponentPlayer player)
     {
-        if (_mode == WorkType.Server && player.ComponentSleep.IsSleeping &&
-            player.ComponentSleep.m_subsystemUpdate.UpdatesPerFrame == 1 &&
-            _gameInfo.WorldSettings.RecoverFator <= 0f)
-            return false;
-        if (_gameInfo.WorldSettings.GameMode == GameMode.Harmless)
-            return true;
-
+        ComponentSleep sleep = player.ComponentSleep;
         float food = player.ComponentVitalStats.Food;
-        return food > 0.5f || (player.ComponentSleep.SleepFactor == 1f && food > 0f);
+        float rate = _gameInfo.WorldSettings.GameMode == GameMode.Harmless ? HarmlessRecovery
+            : sleep.SleepFactor == 1f && food > 0f ? SleepingRecovery
+            : food > 0.5f ? AwakeRecovery : 0f;
+        if (_mode == WorkType.Server && sleep.IsSleeping && sleep.m_subsystemUpdate.UpdatesPerFrame == 1)
+            rate *= _gameInfo.WorldSettings.RecoverFator;
+        return rate;
     }
 
     internal void Reset(PlayerData player)

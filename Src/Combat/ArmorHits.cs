@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+using System.Reflection;
+using System.Reflection.Emit;
+using System.Runtime.CompilerServices;
+using Engine;
+using Game;
+using HarmonyLib;
+
+namespace LivingWilds;
+
+internal static class ArmorHits
+{
+    private const string PatchOwner = "LivingWilds.ArmorHits";
+    private const float FeetTop = 0.15f;
+    private const float LegsTop = 0.50f;
+    private const float TorsoTop = 0.80f;
+
+    [ThreadStatic]
+    private static (ComponentClothing Clothing, ClothingSlot Slot)? _hit;
+
+    private static bool _installed;
+
+    internal static void Install()
+    {
+        try
+        {
+            ApplyPatches();
+            _installed = true;
+        }
+        catch (Exception error)
+        {
+            Log.Error($"[{PatchOwner}] Could not install position-based armor hits: {error}");
+            RemovePatches();
+            LoadingScreen.Warning("[LivingWilds] 护甲命中部位规则加载失败，当前使用原版规则。");
+        }
+    }
+
+    internal static void Uninstall()
+    {
+        if (_installed)
+            RemovePatches();
+        _installed = false;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ApplyPatches()
+    {
+        var harmony = new Harmony(PatchOwner);
+        harmony.Patch(AccessTools.DeclaredMethod(typeof(ComponentClothing), nameof(ComponentClothing.ApplyArmorProtection)),
+            transpiler: new HarmonyMethod(typeof(ArmorHits), nameof(UseHitSlot)));
+        harmony.Patch(AccessTools.DeclaredMethod(typeof(ComponentMiner), nameof(ComponentMiner.AttackBody)),
+            transpiler: new HarmonyMethod(typeof(ArmorHits), nameof(ForwardHitPoint)));
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void RemovePatches() => new Harmony(PatchOwner).UnpatchAll(PatchOwner);
+
+    private static IEnumerable<CodeInstruction> ForwardHitPoint(IEnumerable<CodeInstruction> instructions)
+    {
+        var code = instructions.ToList();
+        MethodInfo armor = AccessTools.DeclaredMethod(typeof(ComponentClothing), nameof(ComponentClothing.ApplyArmorProtection));
+        int call = Enumerable.Range(0, code.Count).Single(index => code[index].Calls(armor));
+        var loadTarget = new CodeInstruction(OpCodes.Ldarg_0).MoveLabelsFrom(code[call]).MoveBlocksFrom(code[call]);
+        code[call] = CodeInstruction.Call(typeof(ArmorHits), nameof(ApplyArmorAtHit));
+        code.InsertRange(call, [loadTarget, new CodeInstruction(OpCodes.Ldarg_1), new CodeInstruction(OpCodes.Ldarg_2)]);
+        return code;
+    }
+
+    private static IEnumerable<CodeInstruction> UseHitSlot(IEnumerable<CodeInstruction> instructions, MethodBase __originalMethod)
+    {
+        var code = instructions.ToList();
+        int slotLocal = __originalMethod.GetMethodBody()!.LocalVariables
+            .Single(local => local.LocalType == typeof(ClothingSlot)).LocalIndex;
+        int store = Enumerable.Range(0, code.Count)
+            .Single(index => code[index].IsStloc() && code[index].LocalIndex() == slotLocal);
+
+        // The vanilla slot still supplies the result for animals and calls without hit coordinates.
+        var loadClothing = new CodeInstruction(OpCodes.Ldarg_0).MoveLabelsFrom(code[store]).MoveBlocksFrom(code[store]);
+        code.InsertRange(store, [loadClothing, CodeInstruction.Call(typeof(ArmorHits), nameof(ResolveSlot))]);
+        return code;
+    }
+
+    private static float ApplyArmorAtHit(ComponentClothing clothing, float attackPower,
+        ComponentBody target, ComponentCreature? attacker, Vector3 hitPoint)
+    {
+        var previousHit = _hit;
+        _hit = null;
+        if (attacker is null or ComponentPlayer && GetHitSlot(target.BoundingBox, hitPoint) is { } slot)
+            _hit = (clothing, slot);
+
+        try
+        {
+            return clothing.ApplyArmorProtection(attackPower);
+        }
+        finally
+        {
+            _hit = previousHit;
+        }
+    }
+
+    private static ClothingSlot ResolveSlot(ClothingSlot originalSlot, ComponentClothing clothing) =>
+        _hit is { } hit && ReferenceEquals(hit.Clothing, clothing) ? hit.Slot : originalSlot;
+
+    private static ClothingSlot? GetHitSlot(BoundingBox bounds, Vector3 hitPoint)
+    {
+        float height = bounds.Max.Y - bounds.Min.Y;
+        if (!float.IsFinite(height) || height <= 0f || !float.IsFinite(hitPoint.Y))
+            return null;
+
+        float relativeHeight = (hitPoint.Y - bounds.Min.Y) / height;
+        return relativeHeight switch
+        {
+            < FeetTop => ClothingSlot.Feet,
+            < LegsTop => ClothingSlot.Legs,
+            < TorsoTop => ClothingSlot.Torso,
+            _ => ClothingSlot.Head
+        };
+    }
+}

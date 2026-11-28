@@ -34,6 +34,7 @@ public sealed class LivingWildsLoader : ModLoader
         actions.Add(RotRules.Install);
         actions.Add(FoodStackHooks.Install);
         actions.Add(FoodStackIcons.Install);
+        actions.Add(ArmorHits.Install);
         var packet = new LivingWildsMessage();
         PackageManager.RegisterPackage(packet);
         _registeredPacket = packet;
@@ -60,6 +61,7 @@ public sealed class LivingWildsLoader : ModLoader
 
     public override void ModDispose()
     {
+        ArmorHits.Uninstall();
         FoodStackIcons.Uninstall();
         FoodStackHooks.Uninstall();
         RotRules.Uninstall();

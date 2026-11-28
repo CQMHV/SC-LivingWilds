@@ -48,7 +48,9 @@ public sealed class DrinkClothing : ComponentClothing
         if (returnsBucket)
         {
             int emptyBucket = block is WoodenBucketItem ? WoodenBucketBlock.Index : EmptyBucketBlock.Index;
-            processedValue = Terrain.MakeBlockValue(emptyBucket, 0, Terrain.ExtractData(value));
+            // Spoilage belongs to the contents and should not carry over to the empty bucket.
+            int bucketValue = block.DefaultRotPeriod > 0 ? block.SetDamage(value, 0) : value;
+            processedValue = Terrain.MakeBlockValue(emptyBucket, 0, Terrain.ExtractData(bucketValue));
             processedCount = 1;
         }
         else

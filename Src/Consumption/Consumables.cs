@@ -51,7 +51,7 @@ public static class Consumables
             hydration = food > 0f ? contents switch
             {
                 PumpkinBlock.Index => 0.10f,
-                MilkBucketBlock.Index or PumpkinSoupBucketBlock.Index => 0.40f,
+                MilkBucketBlock.Index or PumpkinSoupBucketBlock.Index or MeatSoupBucketBlock.Index => 0.40f,
                 EggBlock.Index when EggBlock.GetIsCooked(Terrain.ExtractData(value)) => 0.05f,
                 _ => 0f
             } : 0f;

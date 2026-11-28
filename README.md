@@ -10,7 +10,7 @@ Living Wilds adds hydration, food spoilage, cooking, and death mechanics to Surv
 - Meals can restore both food and hydration. Eggs can be boiled or fried. A furnace turns raw meat and a bucket of raw water into meat soup. It restores food and hydration and returns an empty bucket when consumed. Spoiled meat soup stays in its bucket. Put it by itself in the crafting grid to empty the bucket. Food spoils as time passes, and colder locations slow spoilage.
 - Food of the same kind and spoilage stage can share a stack while keeping its individual progress. The oldest food is used first. A full inventory shows a gray-and-brown icon for mixed stages until an empty slot lets the stack split.
 - Sparrows and pigeons can drop small bird meat. Cook it in a furnace. Birds that die while burning can drop the cooked version. Both forms restore half as much food as regular bird meat.
-- Melee and projectile hits use the impact location for armor, including either arm. Equip wooden, copper, iron, or diamond arm guards in the arm slot. Animal attacks randomly hit the torso (40%), arms (20%), legs (20%), head (10%), or feet (10%).
+- Melee and projectile hits use the impact location for armor, including either arm. Equip wooden, copper, iron, or diamond arm guards in the arm slot. Animal attacks randomly hit the torso (40%), arms (20%), legs (20%), head (10%), or feet (10%). Armor absorbs damage and wears down before applying any body-part multiplier. Remaining health damage is standard for the torso, 1.5× for the head, and 0.75× for the arms, legs, and feet.
 - A corpse holds the player's inventory on death. It releases the items when broken or after its second decay stage.
 
 ## Compatibility and installation

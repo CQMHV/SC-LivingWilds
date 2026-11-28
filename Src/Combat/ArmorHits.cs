@@ -57,29 +57,48 @@ internal static class ArmorHits
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void RemovePatches() => new Harmony(PatchOwner).UnpatchAll(PatchOwner);
 
-    private static IEnumerable<CodeInstruction> ForwardHitPoint(IEnumerable<CodeInstruction> instructions)
+    private static IEnumerable<CodeInstruction> ForwardHitPoint(IEnumerable<CodeInstruction> instructions, ILGenerator generator)
     {
         var code = instructions.ToList();
+        LocalBuilder injuryAdjustment = generator.DeclareLocal(typeof(float));
         MethodInfo armor = AccessTools.DeclaredMethod(typeof(ComponentClothing), nameof(ComponentClothing.ApplyArmorProtection));
         int call = Enumerable.Range(0, code.Count).Single(index => code[index].Calls(armor));
         var loadTarget = new CodeInstruction(OpCodes.Ldarg_0).MoveLabelsFrom(code[call]).MoveBlocksFrom(code[call]);
         code[call] = CodeInstruction.Call(typeof(ArmorHits), nameof(ApplyArmorAtHit));
         code.InsertRange(call,
-            [loadTarget, new CodeInstruction(OpCodes.Ldarg_1), new CodeInstruction(OpCodes.Ldarg_2), new CodeInstruction(OpCodes.Ldarg_3)]);
+        [
+            loadTarget,
+            new CodeInstruction(OpCodes.Ldarg_1),
+            new CodeInstruction(OpCodes.Ldarg_2),
+            new CodeInstruction(OpCodes.Ldarg_3),
+            new CodeInstruction(OpCodes.Ldloca, injuryAdjustment)
+        ]);
+
+        // Scale the remaining health damage only. Armor wear and knockback use the native values.
+        MethodInfo resilience = AccessTools.DeclaredPropertyGetter(typeof(ComponentHealth), nameof(ComponentHealth.AttackResilience));
+        int healthCalculation = Enumerable.Range(0, code.Count - 1)
+            .Single(index => code[index].Calls(resilience) && code[index + 1].opcode == OpCodes.Div);
+        code.InsertRange(healthCalculation + 2,
+        [
+            new CodeInstruction(OpCodes.Ldc_R4, 1f),
+            new CodeInstruction(OpCodes.Ldloc, injuryAdjustment),
+            new CodeInstruction(OpCodes.Add),
+            new CodeInstruction(OpCodes.Mul)
+        ]);
         return code;
     }
 
     private static IEnumerable<CodeInstruction> UseHitSlot(IEnumerable<CodeInstruction> instructions, MethodBase __originalMethod)
     {
         var code = instructions.ToList();
-        int slotLocal = __originalMethod.GetMethodBody()!.LocalVariables
-            .Single(local => local.LocalType == typeof(ClothingSlot)).LocalIndex;
+        IList<LocalVariableInfo> locals = __originalMethod.GetMethodBody()!.LocalVariables;
+        int slotLocal = locals.Single(local => local.LocalType == typeof(ClothingSlot)).LocalIndex;
         int store = Enumerable.Range(0, code.Count)
             .Single(index => code[index].IsStloc() && code[index].LocalIndex() == slotLocal);
 
         MethodInfo nextRoll = AccessTools.DeclaredMethod(typeof(Game.Random), nameof(Game.Random.Float), [typeof(float), typeof(float)]);
         int rollStore = Enumerable.Range(0, store).Single(index => code[index].Calls(nextRoll)) + 1;
-        if (!code[rollStore].IsStloc() || __originalMethod.GetMethodBody()!.LocalVariables[code[rollStore].LocalIndex()].LocalType != typeof(float))
+        if (!code[rollStore].IsStloc() || locals[code[rollStore].LocalIndex()].LocalType != typeof(float))
             throw new InvalidOperationException("Could not find the native armor hit roll.");
 
         var loadClothing = new CodeInstruction(OpCodes.Ldarg_0).MoveLabelsFrom(code[store]).MoveBlocksFrom(code[store]);
@@ -89,7 +108,7 @@ internal static class ArmorHits
     }
 
     private static float ApplyArmorAtHit(ComponentClothing clothing, float attackPower,
-        ComponentBody target, ComponentCreature? attacker, Vector3 hitPoint, Vector3 hitDirection)
+        ComponentBody target, ComponentCreature? attacker, Vector3 hitPoint, Vector3 hitDirection, out float injuryAdjustment)
     {
         var previousHit = _hit;
         try
@@ -104,7 +123,14 @@ internal static class ArmorHits
                     slot = ArmArmorSlot.Arms;
                 _hit = (clothing, slot);
             }
-            return clothing.ApplyArmorProtection(attackPower);
+            float remaining = clothing.ApplyArmorProtection(attackPower);
+            injuryAdjustment = _hit?.Slot switch
+            {
+                ClothingSlot.Head => 0.5f,
+                ArmArmorSlot.Arms or ClothingSlot.Legs or ClothingSlot.Feet => -0.25f,
+                _ => 0f
+            };
+            return remaining;
         }
         finally
         {
@@ -120,8 +146,10 @@ internal static class ArmorHits
             return slot;
 
         // The original torso interval is 30–90%. Give its upper 20 points to the arms.
-        return originalSlot == ClothingSlot.Torso && roll >= AnimalArmRollStart &&
+        ClothingSlot animalSlot = originalSlot == ClothingSlot.Torso && roll >= AnimalArmRollStart &&
             clothing.m_clothes.ContainsKey(ArmArmorSlot.Arms) ? ArmArmorSlot.Arms : originalSlot;
+        _hit = (clothing, animalSlot);
+        return animalSlot;
     }
 
     private static ClothingSlot? GetHitSlot(BoundingBox bounds, Vector3 hitPoint)

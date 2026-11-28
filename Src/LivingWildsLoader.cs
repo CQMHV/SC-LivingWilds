@@ -81,6 +81,7 @@ public sealed class LivingWildsLoader : ModLoader
             DetachWorld(world.Project);
         if (_registeredPacket is { } packet)
             PackageManager.UnRegisterPackage(packet);
+        MedicalSupplyBlock.DisposeTextures();
         HydrationHud.DisposeTexture();
     }
 

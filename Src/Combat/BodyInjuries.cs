@@ -3,6 +3,7 @@
 using Engine;
 using Game;
 using Game.NetWork;
+using System.Numerics;
 using System.Text.Json;
 
 namespace LivingWilds;
@@ -18,14 +19,13 @@ internal enum InjuryRegion : byte
 }
 
 internal readonly record struct InjurySnapshot(
-    float Head, float Torso, float LeftArm, float RightArm, float LowerBody, byte DamagedMask)
+    float Head, float Torso, float LeftArm, float RightArm, float LowerBody, byte DamagedMask, byte WoundMask)
 {
     internal const float FullIntegrity = 100f;
-    private const float DamagedRecoveryThreshold = 50f;
     private const int ValidMask = (1 << (int)InjuryRegion.LowerBody) - 1;
 
     internal static readonly InjurySnapshot Healthy = new(
-        FullIntegrity, FullIntegrity, FullIntegrity, FullIntegrity, FullIntegrity, 0);
+        FullIntegrity, FullIntegrity, FullIntegrity, FullIntegrity, FullIntegrity, 0, 0);
 
     internal float Integrity(InjuryRegion region) => region switch
     {
@@ -40,24 +40,35 @@ internal readonly record struct InjurySnapshot(
     internal bool IsDamaged(InjuryRegion region) =>
         (DamagedMask & RegionFlag(region)) != 0;
 
+    internal bool HasWound(InjuryRegion region) =>
+        (WoundMask & RegionFlag(region)) != 0;
+
+    internal int WoundCount => BitOperations.PopCount((uint)WoundMask);
+
+    internal InjurySnapshot OpenWound(InjuryRegion region) =>
+        this with { WoundMask = (byte)(WoundMask | RegionFlag(region)) };
+
+    internal InjurySnapshot CloseWound(InjuryRegion region) =>
+        this with { WoundMask = (byte)(WoundMask & ~RegionFlag(region)) };
+
     internal bool IsValid =>
-        (DamagedMask & ~ValidMask) == 0 &&
+        ((DamagedMask | WoundMask) & ~ValidMask) == 0 &&
         IsValidRegion(InjuryRegion.Head) &&
         IsValidRegion(InjuryRegion.Torso) &&
         IsValidRegion(InjuryRegion.LeftArm) &&
         IsValidRegion(InjuryRegion.RightArm) &&
         IsValidRegion(InjuryRegion.LowerBody);
 
-    internal InjurySnapshot ChangeIntegrity(InjuryRegion region, float amount)
+    internal InjurySnapshot ChangeIntegrity(InjuryRegion region, float amount) =>
+        SetIntegrity(region, Math.Clamp(Integrity(region) + amount, 0f, FullIntegrity));
+
+    internal InjurySnapshot SetIntegrity(InjuryRegion region, float value)
     {
         int flag = RegionFlag(region);
         if (flag == 0)
             return this;
 
-        float value = Math.Clamp(Integrity(region) + amount, 0f, FullIntegrity);
-        byte damage = (byte)(value <= 0f ? DamagedMask | flag
-            : value >= DamagedRecoveryThreshold ? DamagedMask & ~flag
-            : DamagedMask);
+        byte damage = (byte)(value == 0f ? DamagedMask | flag : DamagedMask & ~flag);
         InjurySnapshot changed = region switch
         {
             InjuryRegion.Head => this with { Head = value },
@@ -92,7 +103,7 @@ internal readonly record struct InjurySnapshot(
         float value = Integrity(region);
         if (!float.IsFinite(value) || value is < 0f or > FullIntegrity)
             return false;
-        return IsDamaged(region) ? value < DamagedRecoveryThreshold : value > 0f;
+        return IsDamaged(region) == (value == 0f);
     }
 
     private static int RegionFlag(InjuryRegion region) =>
@@ -102,16 +113,32 @@ internal readonly record struct InjurySnapshot(
 internal sealed class BodyInjuries
 {
     private const float IntegrityPerFullHealth = 300f;
+    private const float WoundHealthLoss = 0.10f;
+    private const float WoundChance = 0.20f;
+    private const float DamagedWoundChance = 0.30f;
+    private const float HealthLossTolerance = 1e-6f;
+    private const float BleedHealthLoss = 0.02f;
+    private const double BleedInterval = 10d;
     // Use the native regeneration rates independently of the player's actual health gain.
     private const float AwakeRecovery = InjurySnapshot.FullIntegrity / 900f;
     private const float SleepingRecovery = InjurySnapshot.FullIntegrity / 600f;
     private const float HarmlessRecovery = InjurySnapshot.FullIntegrity / 60f;
+
+    private static readonly InjuryRegion[] TreatmentOrder =
+    [
+        InjuryRegion.Head,
+        InjuryRegion.Torso,
+        InjuryRegion.RightArm,
+        InjuryRegion.LeftArm,
+        InjuryRegion.LowerBody
+    ];
 
     private readonly LivingWildsWorld _world;
     private readonly WorkType _mode;
     private readonly SubsystemGameInfo _gameInfo;
     private readonly string? _savePath;
     private readonly Dictionary<string, SavedInjury> _states = new();
+    private readonly Game.Random _woundRandom = new();
     private (Guid Player, ushort EntityId, InjurySnapshot Snapshot)? _remote;
     private bool _dirty;
 
@@ -160,20 +187,88 @@ internal sealed class BodyInjuries
             return;
 
         string key = LivingWildsWorld.PlayerKey(player.PlayerData);
-        InjurySnapshot previous = Get(player);
+        if (!_states.TryGetValue(key, out SavedInjury state))
+            state = new SavedInjury(InjurySnapshot.Healthy, 0d);
+        InjurySnapshot previous = state.Snapshot;
         InjurySnapshot next = previous.ChangeIntegrity(region, -healthLost * IntegrityPerFullHealth);
+        if (healthLost >= WoundHealthLoss - HealthLossTolerance && !previous.HasWound(region) &&
+            _woundRandom.Bool(previous.IsDamaged(region) ? DamagedWoundChance : WoundChance))
+            next = next.OpenWound(region);
         if (next == previous)
             return;
 
-        _states[key] = new SavedInjury(next);
+        double bleedTimeRemaining = previous.WoundMask == 0 && next.WoundMask != 0
+            ? BleedInterval : state.BleedTimeRemaining;
+        _states[key] = new SavedInjury(next, bleedTimeRemaining);
         _dirty = true;
         if (next.DamagedMask != previous.DamagedMask)
             InjuryEffects.ClampHealth(player);
         Push(player.PlayerData, player.Entity.EntityId, next);
     }
 
+    internal bool TryTreatWound(ComponentPlayer player, Func<bool> consumeBandage, Func<bool> succeeds)
+    {
+        if (!_world.IsAuthoritative || !TracksInjuries(player) || player.ComponentHealth.Health <= 0f ||
+            !ReferenceEquals(player.PlayerData.ComponentPlayer, player))
+            return false;
+
+        string key = LivingWildsWorld.PlayerKey(player.PlayerData);
+        if (!_states.TryGetValue(key, out SavedInjury state))
+            return false;
+
+        foreach (InjuryRegion region in TreatmentOrder)
+        {
+            if (!state.Snapshot.HasWound(region))
+                continue;
+            if (!consumeBandage() || !succeeds())
+                return false;
+
+            InjurySnapshot next = state.Snapshot.CloseWound(region);
+            if (next == InjurySnapshot.Healthy)
+                _states.Remove(key);
+            else
+                _states[key] = new SavedInjury(next, next.WoundMask == 0 ? 0d : state.BleedTimeRemaining);
+            _dirty = true;
+            Push(player.PlayerData, player.Entity.EntityId, next);
+            return true;
+        }
+
+        return false;
+    }
+
+    internal bool TryRepairDamagedRegion(ComponentPlayer player, float integrity, Func<bool> consumeKit)
+    {
+        if (!(integrity is > 0f and <= InjurySnapshot.FullIntegrity) ||
+            !_world.IsAuthoritative || !TracksInjuries(player) || player.ComponentHealth.Health <= 0f ||
+            !ReferenceEquals(player.PlayerData.ComponentPlayer, player))
+            return false;
+
+        string key = LivingWildsWorld.PlayerKey(player.PlayerData);
+        if (!_states.TryGetValue(key, out SavedInjury state))
+            return false;
+
+        foreach (InjuryRegion region in TreatmentOrder)
+        {
+            if (!state.Snapshot.IsDamaged(region))
+                continue;
+            if (!consumeKit())
+                return false;
+
+            InjurySnapshot next = state.Snapshot.SetIntegrity(region, integrity);
+            _states[key] = state with { Snapshot = next };
+            _dirty = true;
+            Push(player.PlayerData, player.Entity.EntityId, next);
+            return true;
+        }
+
+        return false;
+    }
+
     internal void Update(ComponentPlayer player)
     {
+        if (!_world.IsAuthoritative || player.ComponentHealth.Health <= 0f)
+            return;
+
         string key = LivingWildsWorld.PlayerKey(player.PlayerData);
         if (!_states.TryGetValue(key, out SavedInjury state))
             return;
@@ -181,10 +276,36 @@ internal sealed class BodyInjuries
         // A loaded player can have a saved head or torso injury before the first hit.
         if (state.Snapshot.IsDamaged(InjuryRegion.Head) || state.Snapshot.IsDamaged(InjuryRegion.Torso))
             InjuryEffects.ClampHealth(player);
+
+        float elapsed = _gameInfo.TotalElapsedGameTimeDelta;
+        if (!float.IsFinite(elapsed) || elapsed <= 0f)
+            return;
+        if (state.Snapshot.WoundMask != 0)
+        {
+            double remaining = state.BleedTimeRemaining - elapsed;
+            double ticks = 0d;
+            if (remaining <= 0d)
+            {
+                ticks = Math.Floor(-remaining / BleedInterval) + 1d;
+                remaining = BleedInterval - (-remaining % BleedInterval);
+            }
+
+            state = state with { BleedTimeRemaining = remaining };
+            _states[key] = state;
+            _dirty = true;
+            if (ticks > 0d)
+            {
+                float damage = (float)Math.Min(ticks * state.Snapshot.WoundCount * BleedHealthLoss, 1d);
+                player.ComponentHealth.Injure(damage, null!, false, "失血过多");
+                if (player.ComponentHealth.Health <= 0f)
+                    return;
+            }
+        }
+
         if (!state.Snapshot.HasRecoverableRegions)
             return;
 
-        float amount = NaturalRecoveryRate(player) * _gameInfo.TotalElapsedGameTimeDelta;
+        float amount = NaturalRecoveryRate(player) * elapsed;
         if (!float.IsFinite(amount) || amount <= 0f)
             return;
 
@@ -254,7 +375,7 @@ internal sealed class BodyInjuries
             if (states is null)
                 return;
             foreach ((string key, SavedInjury value) in states)
-                if (value.Snapshot.IsValid && value.Snapshot != InjurySnapshot.Healthy)
+                if (value.IsValid && value.Snapshot != InjurySnapshot.Healthy)
                     _states[key] = value;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
@@ -273,5 +394,9 @@ internal sealed class BodyInjuries
             CommonLib.Net?.QueuePackage(LivingWildsMessage.Injuries(recipient, player.PlayerGUID, entityId, snapshot));
     }
 
-    private readonly record struct SavedInjury(InjurySnapshot Snapshot);
+    private readonly record struct SavedInjury(InjurySnapshot Snapshot, double BleedTimeRemaining)
+    {
+        internal bool IsValid => Snapshot.IsValid && double.IsFinite(BleedTimeRemaining) &&
+            (Snapshot.WoundMask == 0 ? BleedTimeRemaining == 0d : BleedTimeRemaining is > 0d and <= BleedInterval);
+    }
 }

@@ -104,6 +104,9 @@ internal sealed class LivingWildsWorld : IUpdateable
                 continue;
 
             Injuries.Update(player);
+            if (player.ComponentHealth.Health <= 0f)
+                continue;
+
             PlayerHydration state = State(player.PlayerData);
             float previous = state.Hydration;
             state.Hydration = Math.Max(0f, previous - GetDepletion(player, elapsed));

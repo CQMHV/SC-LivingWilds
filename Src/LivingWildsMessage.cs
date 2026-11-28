@@ -7,7 +7,7 @@ namespace LivingWilds;
 
 public sealed class LivingWildsMessage : IPackage
 {
-    private enum Operation : byte { Poll, Snapshot, Warning, CorpseRot, MixedFoodIcon, Injuries }
+    private enum Operation : byte { Poll, Snapshot, Warning, CorpseRot, MixedFoodIcon, Injuries, TreatmentRequest }
 
     private Operation _operation;
     private float _hydration;
@@ -19,6 +19,7 @@ public sealed class LivingWildsMessage : IPackage
     private Guid _injuryPlayer;
     private ushort _injuryEntityId;
     private InjurySnapshot _injuries;
+    private bool _isHoldingTreatment;
 
     public byte ID => 201;
     public Client To { get; set; } = null!;
@@ -49,6 +50,10 @@ public sealed class LivingWildsMessage : IPackage
             _injuryEntityId = entityId,
             _injuries = snapshot
         };
+
+    internal static LivingWildsMessage TreatmentRequest(ushort entityId, bool isHolding)
+        => new() { _operation = Operation.TreatmentRequest, _injuryEntityId = entityId,
+            _isHoldingTreatment = isHolding };
 
     public void WriteData(PackageStreamWriter writer)
     {
@@ -82,6 +87,12 @@ public sealed class LivingWildsMessage : IPackage
             writer.Write(_injuries.RightArm);
             writer.Write(_injuries.LowerBody);
             writer.Write(_injuries.DamagedMask);
+            writer.Write(_injuries.WoundMask);
+        }
+        if (_operation == Operation.TreatmentRequest)
+        {
+            writer.Write(_injuryEntityId);
+            writer.Write(_isHoldingTreatment);
         }
     }
 
@@ -106,7 +117,12 @@ public sealed class LivingWildsMessage : IPackage
             _injuryPlayer = reader.ReadGuid();
             _injuryEntityId = reader.ReadUInt16();
             _injuries = new InjurySnapshot(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(),
-                reader.ReadSingle(), reader.ReadSingle(), reader.ReadByte());
+                reader.ReadSingle(), reader.ReadSingle(), reader.ReadByte(), reader.ReadByte());
+        }
+        if (_operation == Operation.TreatmentRequest)
+        {
+            _injuryEntityId = reader.ReadUInt16();
+            _isHoldingTreatment = reader.ReadBoolean();
         }
     }
 
@@ -138,5 +154,7 @@ public sealed class LivingWildsMessage : IPackage
             return;
         if (_operation == Operation.Poll)
             world.ReplyToPoll(node, sender, player);
+        else if (_operation == Operation.TreatmentRequest && player.Entity.EntityId == _injuryEntityId)
+            MedicalTreatment.ReceiveHolding(player, _isHoldingTreatment);
     }
 }

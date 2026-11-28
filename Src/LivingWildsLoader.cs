@@ -112,8 +112,9 @@ public sealed class LivingWildsLoader : ModLoader
     public override void DeadBeforeDrops(ComponentHealth health, out bool pass)
     {
         pass = false;
-        if (!pass)
-            CorpseHooks.CaptureDeath(health);
+        if (health.m_componentPlayer is { } player)
+            MedicalTreatment.Interrupt(player);
+        CorpseHooks.CaptureDeath(health);
     }
 
     public override void OnMinerHit(ComponentMiner miner, ComponentBody componentBody, Vector3 hitPoint,

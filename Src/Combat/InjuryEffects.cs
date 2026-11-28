@@ -17,7 +17,8 @@ internal static class InjuryEffects
     private const float HeadHitChancePenalty = 0.20f;
     private const float HealthPenaltyPerPart = 0.10f;
     private const float DamagedArmPenalty = 0.25f;
-    private const float DamagedWalkingFactor = 0.75f;
+    private const float DamagedWalkingPenalty = 0.25f;
+    private const float TreatmentMovementPenalty = 0.25f;
     private const float DamagedTorsoRecoveryFactor = 0.60f;
     private static bool _installed;
 
@@ -79,8 +80,12 @@ internal static class InjuryEffects
         var harmony = new Harmony(PatchOwner);
         harmony.Patch(AccessTools.DeclaredMethod(typeof(ComponentMiner), nameof(ComponentMiner.CalculateDigTime)),
             postfix: new HarmonyMethod(typeof(InjuryEffects), nameof(ScaleDigTime)));
+        harmony.Patch(AccessTools.DeclaredMethod(typeof(ComponentPlayer), nameof(ComponentPlayer.Update)),
+            transpiler: new HarmonyMethod(typeof(MedicalTreatment), nameof(MedicalTreatment.ReadUseInput)));
         harmony.Patch(AccessTools.DeclaredMethod(typeof(ComponentLocomotion), "NormalMovement"),
-            transpiler: new HarmonyMethod(typeof(InjuryEffects), nameof(AdjustWalkingSpeed)));
+            transpiler: new HarmonyMethod(typeof(InjuryEffects), nameof(AdjustNormalMovementSpeed)));
+        harmony.Patch(AccessTools.DeclaredMethod(typeof(ComponentLocomotion), "LadderMovement"),
+            transpiler: new HarmonyMethod(typeof(InjuryEffects), nameof(AdjustLadderSpeed)));
         harmony.Patch(AccessTools.DeclaredMethod(typeof(ComponentHealth), nameof(ComponentHealth.Update)),
             transpiler: new HarmonyMethod(typeof(InjuryEffects), nameof(AdjustNaturalHealing)));
         harmony.Patch(AccessTools.DeclaredMethod(typeof(ComponentHealth), nameof(ComponentHealth.Heal)),
@@ -104,24 +109,48 @@ internal static class InjuryEffects
         __result /= ArmEfficiency(GetInjuries(__instance.ComponentPlayer));
     }
 
-    private static IEnumerable<CodeInstruction> AdjustWalkingSpeed(IEnumerable<CodeInstruction> instructions)
+    private static IEnumerable<CodeInstruction> AdjustNormalMovementSpeed(IEnumerable<CodeInstruction> instructions)
     {
         var code = instructions.ToList();
-        MethodInfo getSpeed = AccessTools.DeclaredPropertyGetter(typeof(ComponentLocomotion), nameof(ComponentLocomotion.WalkSpeed));
-        int speed = Enumerable.Range(0, code.Count - 1)
-            .Single(index => code[index].Calls(getSpeed) && code[index + 1].IsStloc());
+        InsertMovementScale(code, nameof(ComponentLocomotion.WalkSpeed), nameof(ScaleWalkingSpeed));
+        InsertMovementScale(code, nameof(ComponentLocomotion.SwimSpeed), nameof(ScaleTreatmentSpeed));
+        return code;
+    }
+
+    private static IEnumerable<CodeInstruction> AdjustLadderSpeed(IEnumerable<CodeInstruction> instructions)
+    {
+        var code = instructions.ToList();
+        InsertMovementScale(code, nameof(ComponentLocomotion.LadderSpeed), nameof(ScaleTreatmentSpeed));
+        return code;
+    }
+
+    private static void InsertMovementScale(List<CodeInstruction> code, string property, string scale)
+    {
+        MethodInfo getSpeed = AccessTools.DeclaredPropertyGetter(typeof(ComponentLocomotion), property);
+        // In the native methods the final speed read feeds the requested velocity.
+        int speed = code.FindLastIndex(instruction => instruction.Calls(getSpeed));
+        if (speed < 0)
+            throw new InvalidOperationException($"Could not locate locomotion speed {property}.");
         FieldInfo player = AccessTools.DeclaredField(typeof(ComponentLocomotion), "m_componentPlayer");
         code.InsertRange(speed + 1,
         [
             new CodeInstruction(OpCodes.Ldarg_0),
             new CodeInstruction(OpCodes.Ldfld, player),
-            CodeInstruction.Call(typeof(InjuryEffects), nameof(ScaleWalkingSpeed))
+            CodeInstruction.Call(typeof(InjuryEffects), scale)
         ]);
-        return code;
     }
 
     private static float ScaleWalkingSpeed(float speed, ComponentPlayer? player)
-        => GetInjuries(player).IsDamaged(InjuryRegion.LowerBody) ? speed * DamagedWalkingFactor : speed;
+    {
+        float legPenalty = GetInjuries(player).IsDamaged(InjuryRegion.LowerBody) ? DamagedWalkingPenalty : 0f;
+        return speed * (1f - legPenalty - GetTreatmentMovementPenalty(player));
+    }
+
+    private static float ScaleTreatmentSpeed(float speed, ComponentPlayer? player)
+        => speed * (1f - GetTreatmentMovementPenalty(player));
+
+    private static float GetTreatmentMovementPenalty(ComponentPlayer? player)
+        => MedicalTreatment.IsTreating(player) ? TreatmentMovementPenalty : 0f;
 
     private static IEnumerable<CodeInstruction> AdjustNaturalHealing(IEnumerable<CodeInstruction> instructions)
     {

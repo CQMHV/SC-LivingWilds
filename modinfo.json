@@ -1,0 +1,11 @@
+{
+    "Name": "荒野生息（Living Wilds）",
+    "PackageName": "LivingWilds",
+    "Version": "0.1.0",
+    "ApiVersion": "1.42",
+    "ScVersion": "2.4.0.0-ljx26.06.19",
+    "Description": "添加独立水分、食物补水、木桶烧水、煎蛋、尸体、两档掉落物时限和受当地季节温度影响的腐烂进度。适用于经典联机版 Net_x26.06.19。",
+    "Author": "CQMHV",
+    "Link": "https://github.com/CQMHV/sc-living-wilds",
+    "Dependencies": []
+}

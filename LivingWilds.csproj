@@ -1,0 +1,35 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>net10.0</TargetFramework>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>enable</Nullable>
+        <SurvivalcraftDir Condition="'$(SurvivalcraftDir)' == ''">$(SURVIVALCRAFT_DIR)</SurvivalcraftDir>
+        <ModVersion>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/modinfo.json')), '&quot;Version&quot;\s*:\s*&quot;(\d+\.\d+\.\d+)&quot;').Groups[1].Value)</ModVersion>
+        <Version>$(ModVersion)</Version>
+        <AssemblyTitle>Living Wilds</AssemblyTitle>
+        <Product>Living Wilds</Product>
+        <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+        <PackageLicenseExpression>AGPL-3.0-only</PackageLicenseExpression>
+        <RepositoryType>git</RepositoryType>
+        <RepositoryUrl>https://github.com/CQMHV/sc-living-wilds</RepositoryUrl>
+    </PropertyGroup>
+    <ItemGroup>
+        <PackageReference Include="Lib.Harmony" Version="2.4.2" GeneratePathProperty="true" />
+    </ItemGroup>
+    <Target Name="EmbedHarmony" BeforeTargets="AssignTargetPaths" DependsOnTargets="ResolvePackageAssets">
+        <ItemGroup>
+            <EmbeddedResource Include="$(PkgLib_Harmony)/lib/net10.0/0Harmony.dll" LogicalName="LivingWilds.Harmony" />
+            <EmbeddedResource Include="$(PkgLib_Harmony)/LICENSE" LogicalName="LivingWilds.Harmony.License" />
+        </ItemGroup>
+    </Target>
+    <Target Name="VerifyBuildInputs" BeforeTargets="PrepareForBuild">
+        <Error Condition="'$(ModVersion)' == ''" Text="Set a major.minor.patch Version in modinfo.json." />
+        <Error Condition="'$(SurvivalcraftDir)' == '' Or !Exists('$(SurvivalcraftDir)/Survivalcraft.dll') Or !Exists('$(SurvivalcraftDir)/Engine.dll') Or !Exists('$(SurvivalcraftDir)/EntitySystem.dll')"
+               Text="Set SurvivalcraftDir to a Survivalcraft Net API 1.42 installation with Survivalcraft.dll, Engine.dll, and EntitySystem.dll." />
+    </Target>
+    <ItemGroup>
+        <Reference Include="Survivalcraft" HintPath="$(SurvivalcraftDir)/Survivalcraft.dll" Private="false" />
+        <Reference Include="Engine" HintPath="$(SurvivalcraftDir)/Engine.dll" Private="false" />
+        <Reference Include="EntitySystem" HintPath="$(SurvivalcraftDir)/EntitySystem.dll" Private="false" />
+    </ItemGroup>
+</Project>

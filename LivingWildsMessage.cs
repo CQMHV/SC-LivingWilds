@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+using Game;
+using Game.NetWork;
+
+namespace LivingWilds;
+
+public sealed class LivingWildsMessage : IPackage
+{
+    private enum Operation : byte { Poll, Snapshot, Warning, CorpseRot, MixedFoodIcon }
+
+    private Operation _operation;
+    private float _hydration;
+    private byte _eventCode;
+    private ushort _corpseEntityId;
+    private double _corpseDeathTime;
+    private double _corpseRotTime;
+    private FoodStackIconSlot _mixedFoodIcon;
+
+    public byte ID => 201;
+    public Client To { get; set; } = null!;
+    public Client Except { get; set; } = null!;
+    public Client From { get; set; } = null!;
+    public ClientState MinNeedState => _operation is Operation.CorpseRot or Operation.MixedFoodIcon
+        ? ClientState.ProjectLoaded : ClientState.Playing;
+
+    internal static LivingWildsMessage Poll() => new() { _operation = Operation.Poll };
+
+    internal static LivingWildsMessage Snapshot(Client recipient, float hydration, DrinkResult result = DrinkResult.None)
+        => new() { _operation = Operation.Snapshot, To = recipient, _hydration = hydration, _eventCode = (byte)result };
+
+    internal static LivingWildsMessage Warning(Client recipient, float hydration, ThirstWarning warning)
+        => new() { _operation = Operation.Warning, To = recipient, _hydration = hydration, _eventCode = (byte)warning };
+    internal static LivingWildsMessage CorpseRotted(ushort entityId, double deathTime, double rotTime)
+        => new() { _operation = Operation.CorpseRot, _corpseEntityId = entityId, _corpseDeathTime = deathTime, _corpseRotTime = rotTime };
+
+    internal static LivingWildsMessage MixedFoodIcon(FoodStackIconSlot icon)
+        => new() { _operation = Operation.MixedFoodIcon, _mixedFoodIcon = icon };
+
+    public void WriteData(PackageStreamWriter writer)
+    {
+        writer.Write((byte)_operation);
+        if (_operation is Operation.Snapshot or Operation.Warning)
+        {
+            writer.Write(_hydration);
+            writer.Write(_eventCode);
+        }
+        if (_operation == Operation.CorpseRot)
+        {
+            writer.Write(_corpseEntityId);
+            writer.Write(_corpseDeathTime);
+            writer.Write(_corpseRotTime);
+        }
+        if (_operation == Operation.MixedFoodIcon)
+        {
+            writer.Write(_mixedFoodIcon.InventoryId);
+            writer.Write(_mixedFoodIcon.EntityId);
+            writer.Write(_mixedFoodIcon.Index);
+            writer.Write(_mixedFoodIcon.Value);
+            writer.Write(_mixedFoodIcon.Count);
+        }
+    }
+
+    public void ReadData(PackageStreamReader reader)
+    {
+        _operation = (Operation)reader.ReadByte();
+        if (_operation is Operation.Snapshot or Operation.Warning)
+        {
+            _hydration = reader.ReadSingle();
+            _eventCode = reader.ReadByte();
+        }
+        if (_operation == Operation.CorpseRot)
+        {
+            _corpseEntityId = reader.ReadUInt16();
+            _corpseDeathTime = reader.ReadDouble();
+            _corpseRotTime = reader.ReadDouble();
+        }
+        if (_operation == Operation.MixedFoodIcon)
+            _mixedFoodIcon = new(reader.ReadInt32(), reader.ReadUInt16(), reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32());
+    }
+
+    public void Handle(ProjectNet project, NetNode node, bool isServer)
+    {
+        if (LivingWildsLoader.World is not { } world || !ReferenceEquals(world.Project, project))
+            return;
+        if (!isServer && !world.IsAuthoritative)
+        {
+            if (_operation == Operation.Snapshot)
+                world.ReceiveSnapshot(_hydration, (DrinkResult)_eventCode);
+            else if (_operation == Operation.Warning)
+                world.ReceiveWarning(_hydration, (ThirstWarning)_eventCode);
+            else if (_operation == Operation.CorpseRot)
+            {
+                double deathTime = _corpseDeathTime;
+                double rotTime = _corpseRotTime;
+                project.FindEntityById(_corpseEntityId, entity =>
+                    entity.FindComponent<CorpseDecay>()?.ReceiveFirstRot(deathTime, rotTime));
+            }
+            else if (_operation == Operation.MixedFoodIcon && node.Server is { } server && From is { } hostSender && hostSender == server)
+                FoodStackIconSync.Receive(project, _mixedFoodIcon);
+            return;
+        }
+        if (!isServer || !world.IsAuthoritative || From is not { State: ClientState.Playing } sender ||
+            sender.PlayerData?.ComponentPlayer is not { } player)
+            return;
+        if (_operation == Operation.Poll)
+            world.ReplyToPoll(node, sender, player);
+    }
+}

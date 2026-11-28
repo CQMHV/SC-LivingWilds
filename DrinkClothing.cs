@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+using Game;
+
+namespace LivingWilds;
+
+public sealed class DrinkClothing : ComponentClothing
+{
+    public override int GetSlotProcessCapacity(int slotIndex, int value)
+    {
+        Block block = BlocksManager.Blocks[Terrain.ExtractContents(value)];
+        return Consumables.Resolve(value, block).IsEdible ? 1 : base.GetSlotProcessCapacity(slotIndex, value);
+    }
+
+    public override void ProcessSlotItems(IInventory sourceInventory, int sourceSlotIndex, int slotIndex,
+        int value, int count, int processCount, out int processedValue, out int processedCount)
+    {
+        Block block = BlocksManager.Blocks[Terrain.ExtractContents(value)];
+        Consumable item = Consumables.Resolve(value, block);
+        if (!item.IsEdible)
+        {
+            base.ProcessSlotItems(sourceInventory, sourceSlotIndex, slotIndex, value, count, processCount,
+                out processedValue, out processedCount);
+            return;
+        }
+
+        // The original drag processing has already removed the input and will return our output.
+        processedValue = value;
+        processedCount = processCount;
+        if (processCount != 1 || LivingWildsLoader.World is not { IsAuthoritative: true } world ||
+            world.Project != m_componentPlayer.Entity.Project)
+            return;
+
+        ModsManager.HookAction("ClothingProcessSlotItems",
+            mod => mod.ClothingProcessSlotItems(m_componentPlayer, block, slotIndex, value, count));
+
+        bool returnsBucket = block is BucketBlock;
+        if (returnsBucket && sourceInventory.GetSlotCount(sourceSlotIndex) != 0)
+        {
+            if (item.WaterBucket)
+                world.ReportConsumption(m_componentPlayer, DrinkResult.SplitStack);
+            return;
+        }
+
+        if (!Consumption.TryEat(world, m_componentPlayer, value, item))
+            return;
+
+        if (returnsBucket)
+        {
+            int emptyBucket = block is WoodenBucketItem ? WoodenBucketBlock.Index : EmptyBucketBlock.Index;
+            processedValue = Terrain.MakeBlockValue(emptyBucket, 0, Terrain.ExtractData(value));
+            processedCount = 1;
+        }
+        else
+        {
+            processedValue = 0;
+            processedCount = 0;
+        }
+    }
+}

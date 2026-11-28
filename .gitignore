@@ -1,0 +1,10 @@
+bin/
+obj/
+.vs/
+.idea/
+*.csproj.user
+*.netmod
+*.dll
+*.exe
+*.pdb
+*.[Ss][Cc][Pp][Aa][Kk]

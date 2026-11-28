@@ -70,12 +70,15 @@ internal readonly record struct InjurySnapshot(
         return changed with { DamagedMask = damage };
     }
 
-    internal InjurySnapshot Recover(float amount) =>
-        ChangeIntegrity(InjuryRegion.Head, amount)
-            .ChangeIntegrity(InjuryRegion.Torso, amount)
-            .ChangeIntegrity(InjuryRegion.LeftArm, amount)
-            .ChangeIntegrity(InjuryRegion.RightArm, amount)
-            .ChangeIntegrity(InjuryRegion.LowerBody, amount);
+    internal InjurySnapshot RecoverNaturally(float amount) =>
+        RecoverRegionNaturally(InjuryRegion.Head, amount)
+            .RecoverRegionNaturally(InjuryRegion.Torso, amount)
+            .RecoverRegionNaturally(InjuryRegion.LeftArm, amount)
+            .RecoverRegionNaturally(InjuryRegion.RightArm, amount)
+            .RecoverRegionNaturally(InjuryRegion.LowerBody, amount);
+
+    private InjurySnapshot RecoverRegionNaturally(InjuryRegion region, float amount) =>
+        IsDamaged(region) ? this : ChangeIntegrity(region, amount);
 
     private bool IsValidRegion(InjuryRegion region)
     {
@@ -175,7 +178,7 @@ internal sealed class BodyInjuries
 
         // Only count the portion of this update after the recovery delay.
         float recoverTime = (float)Math.Min(elapsed, now - state.RecoveryAfter);
-        InjurySnapshot next = state.Snapshot.Recover(recoverTime * IntegrityRecoveryPerSecond);
+        InjurySnapshot next = state.Snapshot.RecoverNaturally(recoverTime * IntegrityRecoveryPerSecond);
         if (next == state.Snapshot)
             return;
         if (next == InjurySnapshot.Healthy)
@@ -183,8 +186,6 @@ internal sealed class BodyInjuries
         else
             _states[key] = state with { Snapshot = next };
         _dirty = true;
-        if (next.DamagedMask != state.Snapshot.DamagedMask)
-            Push(player.PlayerData, player.Entity.EntityId, next);
     }
 
     private bool CanRecover(ComponentPlayer player)

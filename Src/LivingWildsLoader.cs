@@ -38,6 +38,7 @@ public sealed class LivingWildsLoader : ModLoader
         actions.Add(FoodStackIcons.Install);
         actions.Add(ArmArmorSlot.Install);
         actions.Add(ArmorHits.Install);
+        actions.Add(FallInjuries.Install);
         actions.Add(InjuryEffects.Install);
         var packet = new LivingWildsMessage();
         PackageManager.RegisterPackage(packet);
@@ -66,6 +67,7 @@ public sealed class LivingWildsLoader : ModLoader
     public override void ModDispose()
     {
         InjuryEffects.Uninstall();
+        FallInjuries.Uninstall();
         ArmorHits.Uninstall();
         ArmArmorSlot.Uninstall();
         FoodStackIcons.Uninstall();

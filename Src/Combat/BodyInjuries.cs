@@ -180,8 +180,15 @@ internal sealed class BodyInjuries
         return true;
     }
 
-    internal void RecordHit(ComponentPlayer player, InjuryRegion region, float healthLost)
+    internal void RecordHit(ComponentPlayer player, InjuryRegion region, float healthLost) =>
+        RecordImpacts(player, region, healthLost, 0f);
+
+    internal void RecordFall(ComponentPlayer player, float leftHealthLost, float rightHealthLost) =>
+        RecordImpacts(player, InjuryRegion.LowerBody, leftHealthLost, rightHealthLost);
+
+    private void RecordImpacts(ComponentPlayer player, InjuryRegion region, float firstHealthLost, float secondHealthLost)
     {
+        float healthLost = firstHealthLost + secondHealthLost;
         if (!_world.IsAuthoritative || !TracksInjuries(player) ||
             !float.IsFinite(healthLost) || healthLost <= 0f || region is < InjuryRegion.Head or > InjuryRegion.LowerBody)
             return;
@@ -191,9 +198,15 @@ internal sealed class BodyInjuries
             state = new SavedInjury(InjurySnapshot.Healthy, 0d);
         InjurySnapshot previous = state.Snapshot;
         InjurySnapshot next = previous.ChangeIntegrity(region, -healthLost * IntegrityPerFullHealth);
-        if (healthLost >= WoundHealthLoss - HealthLossTolerance && !previous.HasWound(region) &&
-            _woundRandom.Bool(previous.IsDamaged(region) ? DamagedWoundChance : WoundChance))
-            next = next.OpenWound(region);
+        float woundChance = previous.IsDamaged(region) ? DamagedWoundChance : WoundChance;
+        if (!previous.HasWound(region))
+        {
+            // Both fall impacts use the same pre-fall condition and roll independently.
+            bool firstWound = RollWound(firstHealthLost, woundChance);
+            bool secondWound = RollWound(secondHealthLost, woundChance);
+            if (firstWound || secondWound)
+                next = next.OpenWound(region);
+        }
         if (next == previous)
             return;
 
@@ -205,6 +218,9 @@ internal sealed class BodyInjuries
             InjuryEffects.ClampHealth(player);
         Push(player.PlayerData, player.Entity.EntityId, next);
     }
+
+    private bool RollWound(float healthLost, float chance) =>
+        healthLost >= WoundHealthLoss - HealthLossTolerance && _woundRandom.Bool(chance);
 
     internal bool TryTreatWound(ComponentPlayer player, Func<bool> consumeBandage, Func<bool> succeeds)
     {

@@ -9,17 +9,17 @@ namespace LivingWilds;
 
 internal static class InjuryHud
 {
-    private static readonly (InjuryRegion Region, string Name)[] Regions =
+    internal static readonly (InjuryRegion Region, string Name)[] Regions =
     [
         (InjuryRegion.Head, "头部"),
         (InjuryRegion.Torso, "躯干"),
-        (InjuryRegion.LeftArm, "左臂"),
         (InjuryRegion.RightArm, "右臂"),
-        (InjuryRegion.LowerBody, "腿和脚")
+        (InjuryRegion.LeftArm, "左臂"),
+        (InjuryRegion.LowerBody, "腿脚")
     ];
 
-    private static readonly Color DamagedColor = new(255, 114, 103);
-    private static readonly Color ImpairedColor = new(255, 201, 105);
+    internal static readonly Color DamagedColor = new(255, 114, 103);
+    internal static readonly Color ImpairedColor = new(255, 201, 105);
     private static readonly ConditionalWeakTable<ComponentGui, Observation> Observations = new();
     private static readonly ConditionalWeakTable<VitalStatsWidget, StatsLink> Stats = new();
 
@@ -28,11 +28,13 @@ internal static class InjuryHud
         Observations.GetOrCreateValue(gui).Refresh(gui, snapshot);
         if (gui.ModalPanelWidget is VitalStatsWidget stats)
             Stats.GetValue(stats, static widget => new StatsLink(widget)).Refresh(snapshot);
+        else if (gui.ModalPanelWidget is BodyStatusWidget body)
+            body.Refresh(snapshot);
     }
 
-    private enum Condition { Normal, Impaired, Damaged }
+    internal enum Condition { Normal, Impaired, Damaged }
 
-    private static Condition GetCondition(InjurySnapshot snapshot, InjuryRegion region) =>
+    internal static Condition GetCondition(InjurySnapshot snapshot, InjuryRegion region) =>
         snapshot.IsDamaged(region) ? Condition.Damaged
         : snapshot.Integrity(region) <= 50f ? Condition.Impaired
         : Condition.Normal;
@@ -61,6 +63,13 @@ internal static class InjuryHud
             {
                 Condition previous = GetCondition(_previous, region);
                 Condition current = GetCondition(snapshot, region);
+                if (!_previous.HasWound(region) && snapshot.HasWound(region))
+                {
+                    changes ??= [];
+                    changes.Add($"{name}正在流血");
+                    damaged = true;
+                }
+
                 if (previous == current)
                     continue;
 
@@ -121,7 +130,7 @@ internal static class InjuryHud
             Condition worst = Condition.Normal;
             foreach (var (region, _) in Regions)
             {
-                Condition condition = GetCondition(snapshot, region);
+                Condition condition = snapshot.HasWound(region) ? Condition.Damaged : GetCondition(snapshot, region);
                 if (condition > worst)
                     worst = condition;
             }
@@ -136,24 +145,9 @@ internal static class InjuryHud
 
         private void ShowDetails()
         {
-            var lines = new List<string>(Regions.Length + 1)
-            {
-                $"生命上限 {InjuryEffects.GetMaxHealth(_snapshot) * 100f:0}%"
-            };
-            foreach (var (region, name) in Regions)
-            {
-                string status = GetCondition(_snapshot, region) switch
-                {
-                    Condition.Damaged => "损坏",
-                    Condition.Impaired => "受损",
-                    _ => "正常"
-                };
-                lines.Add($"{name}  {_snapshot.Integrity(region):0.#}%  {status}");
-            }
-
-            DialogsManager.ShowDialog(_widget.m_componentPlayer.GuiWidget,
-                new MessageDialog("部位状态", string.Join("\n", lines), "关闭", string.Empty,
-                    new Vector2(450f, 290f), null!));
+            ComponentGui gui = _widget.m_componentPlayer.ComponentGui;
+            if (ReferenceEquals(gui.ModalPanelWidget, _widget))
+                gui.ModalPanelWidget = new BodyStatusWidget(gui, _widget, _snapshot);
         }
     }
 }

@@ -266,7 +266,8 @@ public sealed class CorpseLoot : Component, IInventory
 
     private void CaptureClothing(ComponentClothing clothing, List<Action> restore)
     {
-        for (int index = 0; index < clothing.SlotsCount; index++)
+        int slotCount = ArmArmorSlot.GetSlotCount(clothing);
+        for (int index = 0; index < slotCount; index++)
         {
             ClothingSlot slot = (ClothingSlot)index;
             int[] layers = clothing.GetClothes(slot).ToArray();

@@ -63,7 +63,8 @@ internal static class ArmorHits
         int call = Enumerable.Range(0, code.Count).Single(index => code[index].Calls(armor));
         var loadTarget = new CodeInstruction(OpCodes.Ldarg_0).MoveLabelsFrom(code[call]).MoveBlocksFrom(code[call]);
         code[call] = CodeInstruction.Call(typeof(ArmorHits), nameof(ApplyArmorAtHit));
-        code.InsertRange(call, [loadTarget, new CodeInstruction(OpCodes.Ldarg_1), new CodeInstruction(OpCodes.Ldarg_2)]);
+        code.InsertRange(call,
+            [loadTarget, new CodeInstruction(OpCodes.Ldarg_1), new CodeInstruction(OpCodes.Ldarg_2), new CodeInstruction(OpCodes.Ldarg_3)]);
         return code;
     }
 
@@ -82,15 +83,19 @@ internal static class ArmorHits
     }
 
     private static float ApplyArmorAtHit(ComponentClothing clothing, float attackPower,
-        ComponentBody target, ComponentCreature? attacker, Vector3 hitPoint)
+        ComponentBody target, ComponentCreature? attacker, Vector3 hitPoint, Vector3 hitDirection)
     {
         var previousHit = _hit;
-        _hit = null;
-        if (attacker is null or ComponentPlayer && GetHitSlot(target.BoundingBox, hitPoint) is { } slot)
-            _hit = (clothing, slot);
-
         try
         {
+            _hit = null;
+            if ((attacker is null or ComponentPlayer) && GetHitSlot(target.BoundingBox, hitPoint) is { } slot)
+            {
+                if (clothing.m_clothes.ContainsKey(ArmArmorSlot.Arms) &&
+                    ArmHitRegion.IsArmHit(target, hitPoint, hitDirection))
+                    slot = ArmArmorSlot.Arms;
+                _hit = (clothing, slot);
+            }
             return clothing.ApplyArmorProtection(attackPower);
         }
         finally

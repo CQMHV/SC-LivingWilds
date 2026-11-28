@@ -23,6 +23,7 @@ public sealed class LivingWildsLoader : ModLoader
         ModsManager.RegisterHook(nameof(DeadBeforeDrops), this);
         ModsManager.RegisterHook(nameof(AttackBody), this);
         CraftingRecipesManager.Initialized += EggCooking.ExpandRecipes;
+        CraftingRecipesManager.Initialized += ArmGuards.AddRecipes;
         GameManager.ProjectLoaded += AttachWorld;
         GameManager.ProjectDisposed += DetachWorld;
         Log.Information("[LivingWilds] Loaded for Survivalcraft Net API 1.42.");
@@ -34,6 +35,7 @@ public sealed class LivingWildsLoader : ModLoader
         actions.Add(RotRules.Install);
         actions.Add(FoodStackHooks.Install);
         actions.Add(FoodStackIcons.Install);
+        actions.Add(ArmArmorSlot.Install);
         actions.Add(ArmorHits.Install);
         var packet = new LivingWildsMessage();
         PackageManager.RegisterPackage(packet);
@@ -62,11 +64,14 @@ public sealed class LivingWildsLoader : ModLoader
     public override void ModDispose()
     {
         ArmorHits.Uninstall();
+        ArmArmorSlot.Uninstall();
         FoodStackIcons.Uninstall();
         FoodStackHooks.Uninstall();
         RotRules.Uninstall();
         PickableLifetime.Uninstall();
         CraftingRecipesManager.Initialized = (CraftingRecipesManager.Initialized - EggCooking.ExpandRecipes)!;
+        CraftingRecipesManager.Initialized = (CraftingRecipesManager.Initialized - ArmGuards.AddRecipes)!;
+        ArmGuards.Uninstall();
         GameManager.ProjectLoaded -= AttachWorld;
         GameManager.ProjectDisposed -= DetachWorld;
         if (World is { } world)
@@ -119,6 +124,9 @@ public sealed class LivingWildsLoader : ModLoader
         if (World is not { } world || gui.m_componentPlayer is not { } player ||
             player.Entity.Project != world.Project || player.PlayerData.GameWidget is null)
             return;
+
+        if (gui.ModalPanelWidget is ClothingWidget clothing)
+            ArmArmorSlot.AddWidget(clothing);
 
         var hud = Huds.GetValue(gui, key => new HydrationHud(key));
         bool enabled = world.UsesHydration(player) && player.ComponentHealth.Health > 0f;

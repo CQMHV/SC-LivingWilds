@@ -22,6 +22,7 @@ public sealed class LivingWildsLoader : ModLoader
         ModsManager.RegisterHook(nameof(OnLoadingFinished), this);
         ModsManager.RegisterHook(nameof(DeadBeforeDrops), this);
         ModsManager.RegisterHook(nameof(AttackBody), this);
+        ModsManager.RegisterHook(nameof(OnMinerHit), this);
         CraftingRecipesManager.Initialized += EggCooking.ExpandRecipes;
         CraftingRecipesManager.Initialized += ArmGuards.AddRecipes;
         GameManager.ProjectLoaded += AttachWorld;
@@ -37,6 +38,7 @@ public sealed class LivingWildsLoader : ModLoader
         actions.Add(FoodStackIcons.Install);
         actions.Add(ArmArmorSlot.Install);
         actions.Add(ArmorHits.Install);
+        actions.Add(InjuryEffects.Install);
         var packet = new LivingWildsMessage();
         PackageManager.RegisterPackage(packet);
         _registeredPacket = packet;
@@ -63,6 +65,7 @@ public sealed class LivingWildsLoader : ModLoader
 
     public override void ModDispose()
     {
+        InjuryEffects.Uninstall();
         ArmorHits.Uninstall();
         ArmArmorSlot.Uninstall();
         FoodStackIcons.Uninstall();
@@ -112,6 +115,13 @@ public sealed class LivingWildsLoader : ModLoader
             CorpseHooks.CaptureDeath(health);
     }
 
+    public override void OnMinerHit(ComponentMiner miner, ComponentBody componentBody, Vector3 hitPoint,
+        Vector3 hitDirection, ref float attackPower, ref float playerProbability, ref float creatureProbability, out bool Hitted)
+    {
+        InjuryEffects.ModifyMelee(miner, ref attackPower, ref playerProbability);
+        Hitted = false;
+    }
+
     public override bool AttackBody(ComponentBody target, ComponentCreature attacker, Vector3 hitPoint,
         Vector3 hitDirection, ref float attackPower, bool isMeleeAttack)
         => CorpseHooks.Attack(target, attacker, hitPoint, ref attackPower, isMeleeAttack);
@@ -127,6 +137,9 @@ public sealed class LivingWildsLoader : ModLoader
 
         if (gui.ModalPanelWidget is ClothingWidget clothing)
             ArmArmorSlot.AddWidget(clothing);
+
+        if (player.ComponentHealth.Health > 0f && world.Injuries.TryGet(player, out InjurySnapshot injuries))
+            InjuryHud.Refresh(gui, injuries);
 
         var hud = Huds.GetValue(gui, key => new HydrationHud(key));
         bool enabled = world.UsesHydration(player) && player.ComponentHealth.Health > 0f;

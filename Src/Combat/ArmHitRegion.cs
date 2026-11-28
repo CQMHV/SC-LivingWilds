@@ -15,14 +15,14 @@ internal static class ArmHitRegion
     private const float ArmBottom = 0.415f;
     private const float ArmTop = 0.77f;
 
-    internal static bool IsArmHit(ComponentBody target, Vector3 hitPoint, Vector3 hitDirection)
+    internal static InjuryRegion GetArmHit(ComponentBody target, Vector3 hitPoint, Vector3 hitDirection)
     {
         float standingHeight = target.BoxSize.Y;
         float height = target.StanceBoxSize.Y;
         float yaw = target.Rotation.ToYawPitchRoll().X;
         if (!float.IsFinite(standingHeight) || standingHeight <= 0f || !float.IsFinite(yaw) ||
             !IsFinite(hitPoint) || !IsFinite(hitDirection))
-            return false;
+            return InjuryRegion.None;
 
         Matrix worldToBody = Matrix.CreateRotationY(-yaw);
         Vector3 origin = Vector3.TransformNormal(hitPoint - target.Position, worldToBody);
@@ -42,11 +42,13 @@ internal static class ArmHitRegion
         // Both native attacks report entry into an expanded box. Continue along the hit ray to
         // distinguish the arms from the central body, even if the reported point is outside both.
         var ray = new Ray3(origin, direction);
-        float armDistance = Math.Min(ray.Intersection(leftArm) ?? float.PositiveInfinity,
-            ray.Intersection(rightArm) ?? float.PositiveInfinity);
+        float leftDistance = ray.Intersection(leftArm) ?? float.PositiveInfinity;
+        float rightDistance = ray.Intersection(rightArm) ?? float.PositiveInfinity;
         var body = new BoundingBox(new Vector3(-shoulder, 0f, -bodyDepth),
             new Vector3(shoulder, height, bodyDepth));
-        return armDistance < (ray.Intersection(body) ?? float.PositiveInfinity);
+        if (Math.Min(leftDistance, rightDistance) >= (ray.Intersection(body) ?? float.PositiveInfinity))
+            return InjuryRegion.None;
+        return leftDistance < rightDistance ? InjuryRegion.LeftArm : InjuryRegion.RightArm;
     }
 
     private static bool IsFinite(Vector3 value) =>

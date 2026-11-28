@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+using System.Reflection;
+using System.Reflection.Emit;
+using System.Runtime.CompilerServices;
+using Engine;
+using Game;
+using Game.NetWork;
+using Game.NetWork.Packages;
+using HarmonyLib;
+
+namespace LivingWilds;
+
+internal static class InjuryEffects
+{
+    private const string PatchOwner = "LivingWilds.InjuryEffects";
+    private const float HeadHitChancePenalty = 0.20f;
+    private const float HealthPenaltyPerPart = 0.10f;
+    private const float DamagedArmPenalty = 0.25f;
+    private const float DamagedWalkingFactor = 0.75f;
+    private const float DamagedTorsoRecoveryFactor = 0.60f;
+    private static bool _installed;
+
+    internal static void ModifyMelee(ComponentMiner miner, ref float attackPower, ref float playerProbability)
+    {
+        InjurySnapshot injuries = GetInjuries(miner.ComponentPlayer);
+        attackPower *= ArmEfficiency(injuries);
+        if (injuries.IsDamaged(InjuryRegion.Head))
+            playerProbability = Math.Clamp(playerProbability - HeadHitChancePenalty, 0f, 1f);
+    }
+
+    internal static float GetMaxHealth(InjurySnapshot injuries)
+        => 1f - HealthPenaltyPerPart * ((injuries.IsDamaged(InjuryRegion.Head) ? 1 : 0) +
+            (injuries.IsDamaged(InjuryRegion.Torso) ? 1 : 0));
+
+    internal static bool CanSprint(ComponentPlayer player)
+        => !GetInjuries(player).IsDamaged(InjuryRegion.LowerBody);
+
+    internal static void ClampHealth(ComponentPlayer player)
+    {
+        if (LivingWildsLoader.World is not { IsAuthoritative: true } world ||
+            player.Entity?.Project != world.Project || player.ComponentHealth is not { } health)
+            return;
+
+        float maximum = GetMaxHealth(world.Injuries.Get(player));
+        if (health.Health <= maximum)
+            return;
+
+        health.Health = maximum;
+        if (CommonLib.WorkType == WorkType.Server)
+            CommonLib.Net.QueuePackage(new ComponentHealthPackage(health));
+    }
+
+    internal static void Install()
+    {
+        try
+        {
+            ApplyPatches();
+            _installed = true;
+        }
+        catch (Exception error)
+        {
+            Log.Error($"[{PatchOwner}] Could not install body injury effects: {error}");
+            RemovePatches();
+            LoadingScreen.Warning("[LivingWilds] 部位损坏效果加载失败。");
+        }
+    }
+
+    internal static void Uninstall()
+    {
+        if (_installed)
+            RemovePatches();
+        _installed = false;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ApplyPatches()
+    {
+        var harmony = new Harmony(PatchOwner);
+        harmony.Patch(AccessTools.DeclaredMethod(typeof(ComponentMiner), nameof(ComponentMiner.CalculateDigTime)),
+            postfix: new HarmonyMethod(typeof(InjuryEffects), nameof(ScaleDigTime)));
+        harmony.Patch(AccessTools.DeclaredMethod(typeof(ComponentLocomotion), "NormalMovement"),
+            transpiler: new HarmonyMethod(typeof(InjuryEffects), nameof(AdjustWalkingSpeed)));
+        harmony.Patch(AccessTools.DeclaredMethod(typeof(ComponentHealth), nameof(ComponentHealth.Update)),
+            transpiler: new HarmonyMethod(typeof(InjuryEffects), nameof(AdjustNaturalHealing)));
+        harmony.Patch(AccessTools.DeclaredMethod(typeof(ComponentHealth), nameof(ComponentHealth.Heal)),
+            transpiler: new HarmonyMethod(typeof(InjuryEffects), nameof(AdjustHealCap)));
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void RemovePatches() => new Harmony(PatchOwner).UnpatchAll(PatchOwner);
+
+    private static InjurySnapshot GetInjuries(ComponentPlayer? player)
+        => player is not null && LivingWildsLoader.World is { } world && player.Entity?.Project == world.Project
+            ? world.Injuries.Get(player)
+            : InjurySnapshot.Healthy;
+
+    private static float ArmEfficiency(InjurySnapshot injuries)
+        => 1f - DamagedArmPenalty * ((injuries.IsDamaged(InjuryRegion.LeftArm) ? 1 : 0) +
+            (injuries.IsDamaged(InjuryRegion.RightArm) ? 1 : 0));
+
+    private static void ScaleDigTime(ComponentMiner __instance, ref float __result)
+    {
+        __result /= ArmEfficiency(GetInjuries(__instance.ComponentPlayer));
+    }
+
+    private static IEnumerable<CodeInstruction> AdjustWalkingSpeed(IEnumerable<CodeInstruction> instructions)
+    {
+        var code = instructions.ToList();
+        MethodInfo getSpeed = AccessTools.DeclaredPropertyGetter(typeof(ComponentLocomotion), nameof(ComponentLocomotion.WalkSpeed));
+        int speed = Enumerable.Range(0, code.Count - 1)
+            .Single(index => code[index].Calls(getSpeed) && code[index + 1].IsStloc());
+        FieldInfo player = AccessTools.DeclaredField(typeof(ComponentLocomotion), "m_componentPlayer");
+        code.InsertRange(speed + 1,
+        [
+            new CodeInstruction(OpCodes.Ldarg_0),
+            new CodeInstruction(OpCodes.Ldfld, player),
+            CodeInstruction.Call(typeof(InjuryEffects), nameof(ScaleWalkingSpeed))
+        ]);
+        return code;
+    }
+
+    private static float ScaleWalkingSpeed(float speed, ComponentPlayer? player)
+        => GetInjuries(player).IsDamaged(InjuryRegion.LowerBody) ? speed * DamagedWalkingFactor : speed;
+
+    private static IEnumerable<CodeInstruction> AdjustNaturalHealing(IEnumerable<CodeInstruction> instructions)
+    {
+        var code = instructions.ToList();
+        MethodInfo heal = AccessTools.DeclaredMethod(typeof(ComponentHealth), nameof(ComponentHealth.Heal), [typeof(float)]);
+        int call = Enumerable.Range(0, code.Count).Single(index => code[index].Calls(heal));
+        var naturalHealing = CodeInstruction.Call(typeof(InjuryEffects), nameof(HealNaturally));
+        code[call] = naturalHealing.MoveLabelsFrom(code[call]).MoveBlocksFrom(code[call]);
+        return code;
+    }
+
+    private static void HealNaturally(ComponentHealth health, float amount)
+    {
+        if (GetInjuries(health.m_componentPlayer).IsDamaged(InjuryRegion.Torso))
+            amount *= DamagedTorsoRecoveryFactor;
+        health.Heal(amount);
+    }
+
+    private static IEnumerable<CodeInstruction> AdjustHealCap(IEnumerable<CodeInstruction> instructions)
+    {
+        var code = instructions.ToList();
+        MethodInfo min = AccessTools.DeclaredMethod(typeof(MathUtils), nameof(MathUtils.Min), [typeof(float), typeof(float)]);
+        int limit = Enumerable.Range(0, code.Count - 1)
+            .Single(index => code[index].opcode == OpCodes.Ldc_R4 &&
+                code[index].operand is float maximum && maximum == 1f && code[index + 1].Calls(min));
+        var loadHealth = new CodeInstruction(OpCodes.Ldarg_0).MoveLabelsFrom(code[limit]).MoveBlocksFrom(code[limit]);
+        code[limit] = loadHealth;
+        code.Insert(limit + 1, CodeInstruction.Call(typeof(InjuryEffects), nameof(ResolveHealCap)));
+        return code;
+    }
+
+    private static float ResolveHealCap(ComponentHealth health)
+        => GetMaxHealth(GetInjuries(health.m_componentPlayer));
+}

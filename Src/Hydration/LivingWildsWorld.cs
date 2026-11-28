@@ -49,6 +49,7 @@ internal sealed class LivingWildsWorld : IUpdateable
     private double _nextPoll;
     private float _remoteHydration = InitialHydration;
 
+    internal BodyInjuries Injuries { get; }
     public Project Project { get; }
     public UpdateOrder UpdateOrder => UpdateOrder.Default;
     public bool IsAuthoritative => _mode != WorkType.Client;
@@ -60,6 +61,7 @@ internal sealed class LivingWildsWorld : IUpdateable
         _players = project.FindSubsystem<SubsystemPlayers>();
         _gameInfo = project.FindSubsystem<SubsystemGameInfo>();
         _time = project.FindSubsystem<SubsystemTime>();
+        Injuries = new BodyInjuries(this, mode, _gameInfo);
         if (IsAuthoritative)
         {
             _savePath = Storage.CombinePaths(_gameInfo.DirectoryName, "LivingWilds.json");
@@ -101,6 +103,7 @@ internal sealed class LivingWildsWorld : IUpdateable
                 player.PlayerData.Client is not { State: ClientState.Playing })
                 continue;
 
+            Injuries.Update(player);
             PlayerHydration state = State(player.PlayerData);
             float previous = state.Hydration;
             state.Hydration = Math.Max(0f, previous - GetDepletion(player, elapsed));
@@ -205,7 +208,8 @@ internal sealed class LivingWildsWorld : IUpdateable
 
     public void Reset(PlayerData player)
     {
-        _states[Key(player)] = new PlayerHydration(InitialHydration);
+        Injuries.Reset(player);
+        _states[PlayerKey(player)] = new PlayerHydration(InitialHydration);
         _dirty = true;
         Flush();
     }
@@ -217,6 +221,7 @@ internal sealed class LivingWildsWorld : IUpdateable
             return;
         state.NextPollReply = Time.RealTime + 0.75;
         node.QueuePackage(LivingWildsMessage.Snapshot(from, state.Hydration));
+        Injuries.ReplyToPoll(node, from, player);
     }
 
     public void ReceiveSnapshot(float hydration, DrinkResult result)
@@ -226,6 +231,12 @@ internal sealed class LivingWildsWorld : IUpdateable
         _remoteHydration = Math.Clamp(hydration, 0f, Maximum);
         if (_players.MainPlayer is { } player)
             Report(player, result);
+    }
+
+    internal void ReceiveInjuries(Guid playerGuid, ushort entityId, InjurySnapshot snapshot)
+    {
+        if (_players.MainPlayer is { } player)
+            Injuries.Receive(player, playerGuid, entityId, snapshot);
     }
 
     public void ReceiveWarning(float hydration, ThirstWarning warning)
@@ -259,13 +270,13 @@ internal sealed class LivingWildsWorld : IUpdateable
 
     private PlayerHydration State(PlayerData player)
     {
-        string key = Key(player);
+        string key = PlayerKey(player);
         if (!_states.TryGetValue(key, out PlayerHydration? state))
             _states.Add(key, state = new PlayerHydration(InitialHydration));
         return state;
     }
 
-    private static string Key(PlayerData player)
+    internal static string PlayerKey(PlayerData player)
         => player.PlayerGUID != Guid.Empty ? player.PlayerGUID.ToString("D") : $"local:{player.PlayerIndex}";
 
     private void Load()
@@ -290,6 +301,7 @@ internal sealed class LivingWildsWorld : IUpdateable
 
     public void Flush()
     {
+        Injuries.Flush();
         _saveTime = 0f;
         if (_savePath is null || !_dirty)
             return;

@@ -18,7 +18,7 @@ internal static class ArmorHits
     private const float AnimalArmRollStart = 0.70f;
 
     [ThreadStatic]
-    private static (ComponentClothing Clothing, ClothingSlot? Slot)? _hit;
+    private static (ComponentClothing Clothing, ClothingSlot? Slot, InjuryRegion Region)? _hit;
 
     private static bool _installed;
 
@@ -60,7 +60,7 @@ internal static class ArmorHits
     private static IEnumerable<CodeInstruction> ForwardHitPoint(IEnumerable<CodeInstruction> instructions, ILGenerator generator)
     {
         var code = instructions.ToList();
-        LocalBuilder injuryAdjustment = generator.DeclareLocal(typeof(float));
+        LocalBuilder region = generator.DeclareLocal(typeof(InjuryRegion));
         MethodInfo armor = AccessTools.DeclaredMethod(typeof(ComponentClothing), nameof(ComponentClothing.ApplyArmorProtection));
         int call = Enumerable.Range(0, code.Count).Single(index => code[index].Calls(armor));
         var loadTarget = new CodeInstruction(OpCodes.Ldarg_0).MoveLabelsFrom(code[call]).MoveBlocksFrom(code[call]);
@@ -71,7 +71,7 @@ internal static class ArmorHits
             new CodeInstruction(OpCodes.Ldarg_1),
             new CodeInstruction(OpCodes.Ldarg_2),
             new CodeInstruction(OpCodes.Ldarg_3),
-            new CodeInstruction(OpCodes.Ldloca, injuryAdjustment)
+            new CodeInstruction(OpCodes.Ldloca, region)
         ]);
 
         // Scale the remaining health damage only. Armor wear and knockback use the native values.
@@ -80,11 +80,17 @@ internal static class ArmorHits
             .Single(index => code[index].Calls(resilience) && code[index + 1].opcode == OpCodes.Div);
         code.InsertRange(healthCalculation + 2,
         [
-            new CodeInstruction(OpCodes.Ldc_R4, 1f),
-            new CodeInstruction(OpCodes.Ldloc, injuryAdjustment),
-            new CodeInstruction(OpCodes.Add),
-            new CodeInstruction(OpCodes.Mul)
+            new CodeInstruction(OpCodes.Ldloc, region),
+            CodeInstruction.Call(typeof(ArmorHits), nameof(ScaleHealthDamage))
         ]);
+
+        MethodInfo injure = AccessTools.DeclaredMethod(typeof(ComponentHealth), nameof(ComponentHealth.Injure),
+            [typeof(float), typeof(ComponentCreature), typeof(bool), typeof(string)]);
+        int injuryCall = Enumerable.Range(0, code.Count).Single(index => code[index].Calls(injure));
+        var loadRegion = new CodeInstruction(OpCodes.Ldloc, region)
+            .MoveLabelsFrom(code[injuryCall]).MoveBlocksFrom(code[injuryCall]);
+        code[injuryCall] = CodeInstruction.Call(typeof(ArmorHits), nameof(InjureAt));
+        code.Insert(injuryCall, loadRegion);
         return code;
     }
 
@@ -108,28 +114,25 @@ internal static class ArmorHits
     }
 
     private static float ApplyArmorAtHit(ComponentClothing clothing, float attackPower,
-        ComponentBody target, ComponentCreature? attacker, Vector3 hitPoint, Vector3 hitDirection, out float injuryAdjustment)
+        ComponentBody target, ComponentCreature? attacker, Vector3 hitPoint, Vector3 hitDirection, out InjuryRegion region)
     {
         var previousHit = _hit;
         try
         {
             _hit = null;
             if (attacker is not null and not ComponentPlayer)
-                _hit = (clothing, null);
+                _hit = (clothing, null, InjuryRegion.None);
             else if (GetHitSlot(target.BoundingBox, hitPoint) is { } slot)
             {
-                if (clothing.m_clothes.ContainsKey(ArmArmorSlot.Arms) &&
-                    ArmHitRegion.IsArmHit(target, hitPoint, hitDirection))
-                    slot = ArmArmorSlot.Arms;
-                _hit = (clothing, slot);
+                InjuryRegion arm = clothing.m_clothes.ContainsKey(ArmArmorSlot.Arms)
+                    ? ArmHitRegion.GetArmHit(target, hitPoint, hitDirection)
+                    : InjuryRegion.None;
+                _hit = arm == InjuryRegion.None
+                    ? (clothing, slot, GetInjuryRegion(slot))
+                    : (clothing, ArmArmorSlot.Arms, arm);
             }
             float remaining = clothing.ApplyArmorProtection(attackPower);
-            injuryAdjustment = _hit?.Slot switch
-            {
-                ClothingSlot.Head => 0.5f,
-                ArmArmorSlot.Arms or ClothingSlot.Legs or ClothingSlot.Feet => -0.25f,
-                _ => 0f
-            };
+            region = _hit?.Region ?? InjuryRegion.None;
             return remaining;
         }
         finally
@@ -148,8 +151,38 @@ internal static class ArmorHits
         // The original torso interval is 30–90%. Give its upper 20 points to the arms.
         ClothingSlot animalSlot = originalSlot == ClothingSlot.Torso && roll >= AnimalArmRollStart &&
             clothing.m_clothes.ContainsKey(ArmArmorSlot.Arms) ? ArmArmorSlot.Arms : originalSlot;
-        _hit = (clothing, animalSlot);
+        InjuryRegion region = animalSlot == ArmArmorSlot.Arms
+            ? (roll < 0.80f ? InjuryRegion.LeftArm : InjuryRegion.RightArm)
+            : GetInjuryRegion(animalSlot);
+        _hit = (clothing, animalSlot, region);
         return animalSlot;
+    }
+
+    private static InjuryRegion GetInjuryRegion(ClothingSlot slot) => slot switch
+    {
+        ClothingSlot.Head => InjuryRegion.Head,
+        ClothingSlot.Torso => InjuryRegion.Torso,
+        ClothingSlot.Legs or ClothingSlot.Feet => InjuryRegion.LowerBody,
+        _ => InjuryRegion.None
+    };
+
+    private static float ScaleHealthDamage(float damage, InjuryRegion region) => damage * (region switch
+    {
+        InjuryRegion.Head => 1.5f,
+        InjuryRegion.LeftArm or InjuryRegion.RightArm or InjuryRegion.LowerBody => 0.75f,
+        _ => 1f
+    });
+
+    private static void InjureAt(ComponentHealth health, float amount, ComponentCreature? attacker,
+        bool ignoreInvulnerability, string cause, InjuryRegion region)
+    {
+        float previous = health.Health;
+        health.Injure(amount, attacker!, ignoreInvulnerability, cause);
+        float current = health.Health;
+        if (region != InjuryRegion.None && current > 0f && current < previous &&
+            LivingWildsLoader.World is { IsAuthoritative: true } world &&
+            health.Entity?.FindComponent<ComponentPlayer>() is { } player && player.Entity.Project == world.Project)
+            world.Injuries.RecordHit(player, region, previous - current);
     }
 
     private static ClothingSlot? GetHitSlot(BoundingBox bounds, Vector3 hitPoint)

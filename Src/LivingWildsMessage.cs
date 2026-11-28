@@ -7,7 +7,7 @@ namespace LivingWilds;
 
 public sealed class LivingWildsMessage : IPackage
 {
-    private enum Operation : byte { Poll, Snapshot, Warning, CorpseRot, MixedFoodIcon }
+    private enum Operation : byte { Poll, Snapshot, Warning, CorpseRot, MixedFoodIcon, Injuries }
 
     private Operation _operation;
     private float _hydration;
@@ -16,6 +16,9 @@ public sealed class LivingWildsMessage : IPackage
     private double _corpseDeathTime;
     private double _corpseRotTime;
     private FoodStackIconSlot _mixedFoodIcon;
+    private Guid _injuryPlayer;
+    private ushort _injuryEntityId;
+    private InjurySnapshot _injuries;
 
     public byte ID => 201;
     public Client To { get; set; } = null!;
@@ -36,6 +39,16 @@ public sealed class LivingWildsMessage : IPackage
 
     internal static LivingWildsMessage MixedFoodIcon(FoodStackIconSlot icon)
         => new() { _operation = Operation.MixedFoodIcon, _mixedFoodIcon = icon };
+
+    internal static LivingWildsMessage Injuries(Client recipient, Guid playerGuid, ushort entityId, InjurySnapshot snapshot)
+        => new()
+        {
+            _operation = Operation.Injuries,
+            To = recipient,
+            _injuryPlayer = playerGuid,
+            _injuryEntityId = entityId,
+            _injuries = snapshot
+        };
 
     public void WriteData(PackageStreamWriter writer)
     {
@@ -59,6 +72,17 @@ public sealed class LivingWildsMessage : IPackage
             writer.Write(_mixedFoodIcon.Value);
             writer.Write(_mixedFoodIcon.Count);
         }
+        if (_operation == Operation.Injuries)
+        {
+            writer.Write(_injuryPlayer);
+            writer.Write(_injuryEntityId);
+            writer.Write(_injuries.Head);
+            writer.Write(_injuries.Torso);
+            writer.Write(_injuries.LeftArm);
+            writer.Write(_injuries.RightArm);
+            writer.Write(_injuries.LowerBody);
+            writer.Write(_injuries.DamagedMask);
+        }
     }
 
     public void ReadData(PackageStreamReader reader)
@@ -77,6 +101,13 @@ public sealed class LivingWildsMessage : IPackage
         }
         if (_operation == Operation.MixedFoodIcon)
             _mixedFoodIcon = new(reader.ReadInt32(), reader.ReadUInt16(), reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32());
+        if (_operation == Operation.Injuries)
+        {
+            _injuryPlayer = reader.ReadGuid();
+            _injuryEntityId = reader.ReadUInt16();
+            _injuries = new InjurySnapshot(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(),
+                reader.ReadSingle(), reader.ReadSingle(), reader.ReadByte());
+        }
     }
 
     public void Handle(ProjectNet project, NetNode node, bool isServer)
@@ -98,6 +129,8 @@ public sealed class LivingWildsMessage : IPackage
             }
             else if (_operation == Operation.MixedFoodIcon && node.Server is { } server && From is { } hostSender && hostSender == server)
                 FoodStackIconSync.Receive(project, _mixedFoodIcon);
+            else if (_operation == Operation.Injuries && node.Server is { } injuryServer && From == injuryServer)
+                world.ReceiveInjuries(_injuryPlayer, _injuryEntityId, _injuries);
             return;
         }
         if (!isServer || !world.IsAuthoritative || From is not { State: ClientState.Playing } sender ||

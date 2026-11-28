@@ -55,6 +55,7 @@ public sealed class LivingWildsLoader : ModLoader
 
         WoodenBucketBehavior.Register(database);
         CorpseEntity.Register(database);
+        BirdLoot.UpdateSmallBirdDrops(database);
     }
 
     public override void ModDispose()

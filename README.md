@@ -9,6 +9,7 @@ Living Wilds adds hydration, food spoilage, cooking, and death mechanics to Surv
 - Hydration uses the original eating controls and has its own character multiplier. Raw water can cause sickness, and a furnace turns it into drinking water. Wooden buckets can scoop water without removing the source block.
 - Meals can restore both food and hydration. Eggs can be boiled or fried. Food spoils as time passes, and colder locations slow spoilage.
 - Food of the same kind and spoilage stage can share a stack while keeping its individual progress. The oldest food is used first. A full inventory shows a gray-and-brown icon for mixed stages until an empty slot lets the stack split.
+- Sparrows and pigeons can drop small bird meat. Cook it in a furnace. Birds that die while burning can drop the cooked version. Both forms restore half as much food as regular bird meat.
 - A corpse holds the player's inventory on death. It releases the items when broken or after its second decay stage.
 
 ## Compatibility and installation

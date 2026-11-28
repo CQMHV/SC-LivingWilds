@@ -15,9 +15,10 @@ internal static class ArmorHits
     private const float FeetTop = 0.15f;
     private const float LegsTop = 0.50f;
     private const float TorsoTop = 0.80f;
+    private const float AnimalArmRollStart = 0.70f;
 
     [ThreadStatic]
-    private static (ComponentClothing Clothing, ClothingSlot Slot)? _hit;
+    private static (ComponentClothing Clothing, ClothingSlot? Slot)? _hit;
 
     private static bool _installed;
 
@@ -76,9 +77,14 @@ internal static class ArmorHits
         int store = Enumerable.Range(0, code.Count)
             .Single(index => code[index].IsStloc() && code[index].LocalIndex() == slotLocal);
 
-        // The vanilla slot still supplies the result for animals and calls without hit coordinates.
+        MethodInfo nextRoll = AccessTools.DeclaredMethod(typeof(Game.Random), nameof(Game.Random.Float), [typeof(float), typeof(float)]);
+        int rollStore = Enumerable.Range(0, store).Single(index => code[index].Calls(nextRoll)) + 1;
+        if (!code[rollStore].IsStloc() || __originalMethod.GetMethodBody()!.LocalVariables[code[rollStore].LocalIndex()].LocalType != typeof(float))
+            throw new InvalidOperationException("Could not find the native armor hit roll.");
+
         var loadClothing = new CodeInstruction(OpCodes.Ldarg_0).MoveLabelsFrom(code[store]).MoveBlocksFrom(code[store]);
-        code.InsertRange(store, [loadClothing, CodeInstruction.Call(typeof(ArmorHits), nameof(ResolveSlot))]);
+        code.InsertRange(store, [loadClothing, CodeInstruction.LoadLocal(code[rollStore].LocalIndex()),
+            CodeInstruction.Call(typeof(ArmorHits), nameof(ResolveSlot))]);
         return code;
     }
 
@@ -89,7 +95,9 @@ internal static class ArmorHits
         try
         {
             _hit = null;
-            if ((attacker is null or ComponentPlayer) && GetHitSlot(target.BoundingBox, hitPoint) is { } slot)
+            if (attacker is not null and not ComponentPlayer)
+                _hit = (clothing, null);
+            else if (GetHitSlot(target.BoundingBox, hitPoint) is { } slot)
             {
                 if (clothing.m_clothes.ContainsKey(ArmArmorSlot.Arms) &&
                     ArmHitRegion.IsArmHit(target, hitPoint, hitDirection))
@@ -104,8 +112,17 @@ internal static class ArmorHits
         }
     }
 
-    private static ClothingSlot ResolveSlot(ClothingSlot originalSlot, ComponentClothing clothing) =>
-        _hit is { } hit && ReferenceEquals(hit.Clothing, clothing) ? hit.Slot : originalSlot;
+    private static ClothingSlot ResolveSlot(ClothingSlot originalSlot, ComponentClothing clothing, float roll)
+    {
+        if (_hit is not { } hit || !ReferenceEquals(hit.Clothing, clothing))
+            return originalSlot;
+        if (hit.Slot is { } slot)
+            return slot;
+
+        // The original torso interval is 30–90%. Give its upper 20 points to the arms.
+        return originalSlot == ClothingSlot.Torso && roll >= AnimalArmRollStart &&
+            clothing.m_clothes.ContainsKey(ArmArmorSlot.Arms) ? ArmArmorSlot.Arms : originalSlot;
+    }
 
     private static ClothingSlot? GetHitSlot(BoundingBox bounds, Vector3 hitPoint)
     {

@@ -95,7 +95,6 @@ internal readonly record struct InjurySnapshot(
 internal sealed class BodyInjuries
 {
     private const float IntegrityPerFullHealth = 300f;
-    private const float RecoveryDelay = 30f;
     private const float IntegrityRecoveryPerSecond = 0.5f;
 
     private readonly LivingWildsWorld _world;
@@ -153,12 +152,14 @@ internal sealed class BodyInjuries
         string key = LivingWildsWorld.PlayerKey(player.PlayerData);
         InjurySnapshot previous = Get(player);
         InjurySnapshot next = previous.ChangeIntegrity(region, -healthLost * IntegrityPerFullHealth);
-        _states[key] = new SavedInjury(next, _gameInfo.TotalElapsedGameTime + RecoveryDelay);
+        if (next == previous)
+            return;
+
+        _states[key] = new SavedInjury(next);
         _dirty = true;
         if (next.DamagedMask != previous.DamagedMask)
             InjuryEffects.ClampHealth(player);
-        if (next != previous)
-            Push(player.PlayerData, player.Entity.EntityId, next);
+        Push(player.PlayerData, player.Entity.EntityId, next);
     }
 
     internal void Update(ComponentPlayer player)
@@ -171,14 +172,11 @@ internal sealed class BodyInjuries
         if (state.Snapshot.IsDamaged(InjuryRegion.Head) || state.Snapshot.IsDamaged(InjuryRegion.Torso))
             InjuryEffects.ClampHealth(player);
 
-        double now = _gameInfo.TotalElapsedGameTime;
         float elapsed = _gameInfo.TotalElapsedGameTimeDelta;
-        if (elapsed <= 0f || now <= state.RecoveryAfter || !CanRecover(player))
+        if (elapsed <= 0f || !CanRecover(player))
             return;
 
-        // Only count the portion of this update after the recovery delay.
-        float recoverTime = (float)Math.Min(elapsed, now - state.RecoveryAfter);
-        InjurySnapshot next = state.Snapshot.RecoverNaturally(recoverTime * IntegrityRecoveryPerSecond);
+        InjurySnapshot next = state.Snapshot.RecoverNaturally(elapsed * IntegrityRecoveryPerSecond);
         if (next == state.Snapshot)
             return;
         if (next == InjurySnapshot.Healthy)
@@ -245,8 +243,7 @@ internal sealed class BodyInjuries
             if (states is null)
                 return;
             foreach ((string key, SavedInjury value) in states)
-                if (value.Snapshot.IsValid && value.Snapshot != InjurySnapshot.Healthy &&
-                    double.IsFinite(value.RecoveryAfter) && value.RecoveryAfter >= 0d)
+                if (value.Snapshot.IsValid && value.Snapshot != InjurySnapshot.Healthy)
                     _states[key] = value;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
@@ -265,5 +262,5 @@ internal sealed class BodyInjuries
             CommonLib.Net?.QueuePackage(LivingWildsMessage.Injuries(recipient, player.PlayerGUID, entityId, snapshot));
     }
 
-    private readonly record struct SavedInjury(InjurySnapshot Snapshot, double RecoveryAfter);
+    private readonly record struct SavedInjury(InjurySnapshot Snapshot);
 }

@@ -181,6 +181,8 @@ internal sealed class LivingWildsWorld : IUpdateable
             (body.ImmersionFactor > 0.33f && !body.StandingOnValue.HasValue);
 
         float movement = locomotion.LastWalkOrder?.Length() ?? 0f;
+        float moveRate = swimming ? SwimMovementCost : RestCost;
+        float effectiveMovement = swimming ? movement : Sprinting.GetHydrationMovement(player, movement);
         float jump = locomotion.LastJumpOrder;
 
         float multiplier = GetHydrationFactors(player.PlayerData).Total;
@@ -189,7 +191,7 @@ internal sealed class LivingWildsWorld : IUpdateable
             multiplier *= _gameInfo.WorldSettings.RecoverFator;
 
         float exertion = player.ComponentMiner.DigCellFace.HasValue ? RestCost : 0f;
-        float cost = elapsed * (RestCost + movement * (swimming ? SwimMovementCost : RestCost) + exertion)
+        float cost = elapsed * (RestCost + effectiveMovement * moveRate + exertion)
             + jump * JumpCost;
         return cost * multiplier;
     }

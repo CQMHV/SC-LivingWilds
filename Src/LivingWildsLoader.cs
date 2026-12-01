@@ -40,6 +40,7 @@ public sealed class LivingWildsLoader : ModLoader
         actions.Add(ArmorHits.Install);
         actions.Add(FallInjuries.Install);
         actions.Add(InjuryEffects.Install);
+        actions.Add(Sprinting.Install);
         var packet = new LivingWildsMessage();
         PackageManager.RegisterPackage(packet);
         _registeredPacket = packet;
@@ -66,6 +67,7 @@ public sealed class LivingWildsLoader : ModLoader
 
     public override void ModDispose()
     {
+        Sprinting.Uninstall();
         InjuryEffects.Uninstall();
         FallInjuries.Uninstall();
         ArmorHits.Uninstall();

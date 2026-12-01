@@ -112,9 +112,27 @@ internal static class InjuryEffects
     private static IEnumerable<CodeInstruction> AdjustNormalMovementSpeed(IEnumerable<CodeInstruction> instructions)
     {
         var code = instructions.ToList();
+        ReplaceBackwardScale(code);
         InsertMovementScale(code, nameof(ComponentLocomotion.WalkSpeed), nameof(ScaleWalkingSpeed));
         InsertMovementScale(code, nameof(ComponentLocomotion.SwimSpeed), nameof(ScaleTreatmentSpeed));
         return code;
+    }
+
+    private static void ReplaceBackwardScale(List<CodeInstruction> code)
+    {
+        int backward = Enumerable.Range(0, code.Count)
+            .Single(index => code[index].opcode == OpCodes.Ldc_R4 &&
+                code[index].operand is float factor && factor == 0.6f);
+        FieldInfo player = AccessTools.DeclaredField(typeof(ComponentLocomotion), "m_componentPlayer");
+        var loadPlayer = new CodeInstruction(OpCodes.Ldarg_0)
+            .MoveLabelsFrom(code[backward])
+            .MoveBlocksFrom(code[backward]);
+        code[backward] = loadPlayer;
+        code.InsertRange(backward + 1,
+        [
+            new CodeInstruction(OpCodes.Ldfld, player),
+            CodeInstruction.Call(typeof(Sprinting), nameof(Sprinting.ResolveNativeBackwardScale))
+        ]);
     }
 
     private static IEnumerable<CodeInstruction> AdjustLadderSpeed(IEnumerable<CodeInstruction> instructions)
@@ -143,7 +161,7 @@ internal static class InjuryEffects
     private static float ScaleWalkingSpeed(float speed, ComponentPlayer? player)
     {
         float legPenalty = GetInjuries(player).IsDamaged(InjuryRegion.LowerBody) ? DamagedWalkingPenalty : 0f;
-        return speed * (1f - legPenalty - GetTreatmentMovementPenalty(player));
+        return speed * (1f - legPenalty - GetTreatmentMovementPenalty(player)) * Sprinting.GetSpeedMultiplier(player);
     }
 
     private static float ScaleTreatmentSpeed(float speed, ComponentPlayer? player)

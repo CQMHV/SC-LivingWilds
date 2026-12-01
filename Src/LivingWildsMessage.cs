@@ -7,7 +7,7 @@ namespace LivingWilds;
 
 public sealed class LivingWildsMessage : IPackage
 {
-    private enum Operation : byte { Poll, Snapshot, Warning, CorpseRot, MixedFoodIcon, Injuries, TreatmentRequest }
+    private enum Operation : byte { Poll, Snapshot, Warning, CorpseRot, MixedFoodIcon, Injuries, TreatmentRequest, SprintState }
 
     private Operation _operation;
     private float _hydration;
@@ -55,6 +55,10 @@ public sealed class LivingWildsMessage : IPackage
         => new() { _operation = Operation.TreatmentRequest, _injuryEntityId = entityId,
             _isHoldingTreatment = isHolding };
 
+    internal static LivingWildsMessage SprintState(ushort entityId, bool active)
+        => new() { _operation = Operation.SprintState, _injuryEntityId = entityId,
+            _isHoldingTreatment = active };
+
     public void WriteData(PackageStreamWriter writer)
     {
         writer.Write((byte)_operation);
@@ -89,7 +93,7 @@ public sealed class LivingWildsMessage : IPackage
             writer.Write(_injuries.DamagedMask);
             writer.Write(_injuries.WoundMask);
         }
-        if (_operation == Operation.TreatmentRequest)
+        if (_operation is Operation.TreatmentRequest or Operation.SprintState)
         {
             writer.Write(_injuryEntityId);
             writer.Write(_isHoldingTreatment);
@@ -119,7 +123,7 @@ public sealed class LivingWildsMessage : IPackage
             _injuries = new InjurySnapshot(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(),
                 reader.ReadSingle(), reader.ReadSingle(), reader.ReadByte(), reader.ReadByte());
         }
-        if (_operation == Operation.TreatmentRequest)
+        if (_operation is Operation.TreatmentRequest or Operation.SprintState)
         {
             _injuryEntityId = reader.ReadUInt16();
             _isHoldingTreatment = reader.ReadBoolean();
@@ -156,5 +160,7 @@ public sealed class LivingWildsMessage : IPackage
             world.ReplyToPoll(node, sender, player);
         else if (_operation == Operation.TreatmentRequest && player.Entity.EntityId == _injuryEntityId)
             MedicalTreatment.ReceiveHolding(player, _isHoldingTreatment);
+        else if (_operation == Operation.SprintState && player.Entity.EntityId == _injuryEntityId)
+            Sprinting.ReceiveRemoteState(player, _isHoldingTreatment);
     }
 }

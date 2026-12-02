@@ -20,7 +20,7 @@ Living Wilds adds hydration, food spoilage, cooking, and death mechanics to Surv
 
 ## Compatibility and installation
 
-This mod targets Survivalcraft Net build **Net_x26.06.19** with mod API **1.42**. Download `LivingWilds-<version>.netmod`, place it in the game's `NetMods` directory, enable mod loading, and restart. Use the same release on the host and clients for multiplayer. [Releases](https://github.com/CQMHV/sc-living-wilds/releases)
+This mod targets Survivalcraft Net build **Net_x26.06.19** with mod API **1.42**. Download `LivingWilds-<version>.netmod`, place it in the game's `NetMods` directory, enable mod loading, and restart. Use the same release on the host and clients for multiplayer. [Releases](https://github.com/CQMHV/SC-LivingWilds/releases)
 
 ## Build from source
 

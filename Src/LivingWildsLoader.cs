@@ -87,6 +87,7 @@ public sealed class LivingWildsLoader : ModLoader
             PackageManager.UnRegisterPackage(packet);
         MedicalSupplyBlock.DisposeTextures();
         HydrationHud.DisposeTexture();
+        SprintHud.DisposeTextures();
     }
 
     private void AttachWorld(Project project)
@@ -146,6 +147,8 @@ public sealed class LivingWildsLoader : ModLoader
 
         if (player.ComponentHealth.Health > 0f && world.Injuries.TryGet(player, out InjurySnapshot injuries))
             InjuryHud.Refresh(gui, injuries);
+
+        SprintHud.Refresh(gui, player);
 
         var hud = Huds.GetValue(gui, key => new HydrationHud(key));
         bool enabled = world.UsesHydration(player) && player.ComponentHealth.Health > 0f;

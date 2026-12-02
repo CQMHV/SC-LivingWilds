@@ -102,6 +102,14 @@ internal static class Sprinting
             (!UsesStamina(player) || player.ComponentVitalStats.Stamina >= ExhaustionStamina);
     }
 
+    internal static bool IsEnabled(ComponentPlayer player)
+        => InActiveWorld(player) && States.TryGetValue(player, out SprintState? state) && state.Enabled;
+
+    internal static bool CanToggleOn(ComponentPlayer player)
+        => InActiveWorld(player) && IsLocalPlayer(player) && GetEnableBlockReason(player) is null;
+
+    internal static void ToggleFromHud(ComponentPlayer player) => Toggle(player);
+
     private static void ReadToggleInput(ComponentInput __instance, WidgetInput input)
     {
         if (__instance.m_componentGui.ModalPanelWidget is not null ||

@@ -52,6 +52,17 @@ internal static class ArmorHits
             transpiler: new HarmonyMethod(typeof(ArmorHits), nameof(UseHitSlot)));
         harmony.Patch(AccessTools.DeclaredMethod(typeof(ComponentMiner), nameof(ComponentMiner.AttackBody)),
             transpiler: new HarmonyMethod(typeof(ArmorHits), nameof(ForwardHitPoint)));
+
+        var blockCollideTranspiler = new HarmonyMethod(typeof(ArmorHits), nameof(ForwardBlockCollision));
+        foreach (Type behaviorType in (Type[])[
+            typeof(SubsystemBottomSuckerBlockBehavior),
+            typeof(SubsystemCactusBlockBehavior),
+            typeof(SubsystemSpikesBlockBehavior)
+        ])
+        {
+            harmony.Patch(AccessTools.DeclaredMethod(behaviorType, nameof(SubsystemBlockBehavior.OnCollide)),
+                transpiler: blockCollideTranspiler);
+        }
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -91,6 +102,23 @@ internal static class ArmorHits
             .MoveLabelsFrom(code[injuryCall]).MoveBlocksFrom(code[injuryCall]);
         code[injuryCall] = CodeInstruction.Call(typeof(ArmorHits), nameof(InjureAt));
         code.Insert(injuryCall, loadRegion);
+        return code;
+    }
+
+    private static IEnumerable<CodeInstruction> ForwardBlockCollision(IEnumerable<CodeInstruction> instructions)
+    {
+        var code = instructions.ToList();
+        MethodInfo injure = AccessTools.DeclaredMethod(typeof(ComponentHealth), nameof(ComponentHealth.Injure),
+            [typeof(float), typeof(ComponentCreature), typeof(bool), typeof(string)]);
+        int call = Enumerable.Range(0, code.Count).Single(index => code[index].Calls(injure));
+        var loadBehavior = new CodeInstruction(OpCodes.Ldarg_0).MoveLabelsFrom(code[call]).MoveBlocksFrom(code[call]);
+        code[call] = CodeInstruction.Call(typeof(ArmorHits), nameof(InjureBlockCollision));
+        code.InsertRange(call,
+        [
+            loadBehavior,
+            new CodeInstruction(OpCodes.Ldarg_1),
+            new CodeInstruction(OpCodes.Ldarg_3)
+        ]);
         return code;
     }
 
@@ -184,11 +212,137 @@ internal static class ArmorHits
     {
         float previous = health.Health;
         health.Injure(amount, attacker!, ignoreInvulnerability, cause);
+        if (region != InjuryRegion.None &&
+            TryGetTrackedInjuryLoss(health, previous, out LivingWildsWorld world, out ComponentPlayer player, out float lost))
+        {
+            world.Injuries.RecordHit(player, region, lost);
+        }
+    }
+
+    private static void InjureBlockCollision(ComponentHealth health, float amount, ComponentCreature? attacker,
+        bool ignoreInvulnerability, string cause, SubsystemBlockBehavior behavior, CellFace cellFace,
+        ComponentBody targetBody)
+    {
+        float previous = health.Health;
+        health.Injure(amount, attacker!, ignoreInvulnerability, cause);
+        if (!TryGetTrackedInjuryLoss(health, previous, out LivingWildsWorld world, out ComponentPlayer player, out float lost))
+            return;
+
+        InjuryRegion region = ResolveBlockCollisionRegion(behavior.SubsystemTerrain, cellFace, targetBody);
+        if (region != InjuryRegion.None)
+            world.Injuries.RecordHit(player, region, lost);
+    }
+
+    private static bool TryGetTrackedInjuryLoss(ComponentHealth health, float previousHealth,
+        out LivingWildsWorld world, out ComponentPlayer player, out float healthLost)
+    {
         float current = health.Health;
-        if (region != InjuryRegion.None && current > 0f && current < previous &&
-            LivingWildsLoader.World is { IsAuthoritative: true } world &&
-            health.Entity?.FindComponent<ComponentPlayer>() is { } player && player.Entity.Project == world.Project)
-            world.Injuries.RecordHit(player, region, previous - current);
+        healthLost = previousHealth - current;
+        if (current > 0f && healthLost > 0f &&
+            LivingWildsLoader.World is { IsAuthoritative: true } activeWorld &&
+            health.Entity?.FindComponent<ComponentPlayer>() is { } targetPlayer &&
+            targetPlayer.Entity.Project == activeWorld.Project)
+        {
+            world = activeWorld;
+            player = targetPlayer;
+            return true;
+        }
+        world = null!;
+        player = null!;
+        return false;
+    }
+
+    private static InjuryRegion ResolveBlockCollisionRegion(SubsystemTerrain? subsystemTerrain, CellFace cellFace,
+        ComponentBody targetBody)
+    {
+        BoundingBox targetBox = targetBody.BoundingBox;
+        BoundingBox contactBox = FindBlockContactBox(subsystemTerrain, cellFace, targetBox);
+        Vector3 hitPoint = new(
+            AxisContact(contactBox.Min.X, contactBox.Max.X, targetBox.Min.X, targetBox.Max.X),
+            AxisContact(contactBox.Min.Y, contactBox.Max.Y, targetBox.Min.Y, targetBox.Max.Y),
+            AxisContact(contactBox.Min.Z, contactBox.Max.Z, targetBox.Min.Z, targetBox.Max.Z));
+
+        Vector3 bodyCenter = 0.5f * (targetBox.Min + targetBox.Max);
+        Vector3 blockCenter = 0.5f * (contactBox.Min + contactBox.Max);
+        Vector3 delta = bodyCenter - hitPoint;
+        if (delta.LengthSquared() < 1e-6f)
+            delta = bodyCenter - blockCenter;
+        Vector3 hitDirection = delta.LengthSquared() >= 1e-6f ? Vector3.Normalize(delta) : -Vector3.UnitY;
+
+        if (GetHitSlot(targetBox, hitPoint) is not { } slot)
+            return InjuryRegion.None;
+        if (slot == ClothingSlot.Torso)
+        {
+            InjuryRegion arm = ArmHitRegion.GetArmHit(targetBody, hitPoint, hitDirection);
+            if (arm != InjuryRegion.None)
+                return arm;
+        }
+        return GetInjuryRegion(slot, targetBody, hitPoint, hitDirection);
+    }
+
+    private static BoundingBox FindBlockContactBox(SubsystemTerrain? subsystemTerrain, CellFace cellFace,
+        BoundingBox targetBox)
+    {
+        var origin = new Vector3(cellFace.X, cellFace.Y, cellFace.Z);
+        BoundingBox[]? localBoxes = null;
+        if (subsystemTerrain is not null)
+        {
+            int cellValue = subsystemTerrain.Terrain.GetCellValue(cellFace.X, cellFace.Y, cellFace.Z);
+            Block block = BlocksManager.Blocks[Terrain.ExtractContents(cellValue)];
+            localBoxes = block.GetCustomCollisionBoxes(subsystemTerrain, cellValue);
+        }
+
+        if (localBoxes is null || localBoxes.Length == 0)
+            return new BoundingBox(origin, origin + Vector3.One);
+
+        BoundingBox best = default;
+        float bestDistance = float.PositiveInfinity;
+        float bestOverlap = -1f;
+        foreach (BoundingBox local in localBoxes)
+        {
+            var worldBox = new BoundingBox(origin + local.Min, origin + local.Max);
+            float distance = BoxDistanceSquared(worldBox, targetBox);
+            float overlap = BoxOverlapVolume(worldBox, targetBox);
+            if (distance < bestDistance || (distance == bestDistance && overlap > bestOverlap))
+            {
+                best = worldBox;
+                bestDistance = distance;
+                bestOverlap = overlap;
+            }
+        }
+        return best;
+    }
+
+    private static float AxisContact(float blockMin, float blockMax, float targetMin, float targetMax)
+    {
+        float overlapMin = Math.Max(blockMin, targetMin);
+        float overlapMax = Math.Min(blockMax, targetMax);
+        return overlapMin <= overlapMax
+            ? 0.5f * (overlapMin + overlapMax)
+            : Math.Clamp(0.5f * (blockMin + blockMax), targetMin, targetMax);
+    }
+
+    private static float AxisGap(float minA, float maxA, float minB, float maxB)
+    {
+        if (maxA < minB)
+            return minB - maxA;
+        return maxB < minA ? minA - maxB : 0f;
+    }
+
+    private static float BoxDistanceSquared(BoundingBox a, BoundingBox b)
+    {
+        float dx = AxisGap(a.Min.X, a.Max.X, b.Min.X, b.Max.X);
+        float dy = AxisGap(a.Min.Y, a.Max.Y, b.Min.Y, b.Max.Y);
+        float dz = AxisGap(a.Min.Z, a.Max.Z, b.Min.Z, b.Max.Z);
+        return dx * dx + dy * dy + dz * dz;
+    }
+
+    private static float BoxOverlapVolume(BoundingBox a, BoundingBox b)
+    {
+        float ox = Math.Max(0f, Math.Min(a.Max.X, b.Max.X) - Math.Max(a.Min.X, b.Min.X));
+        float oy = Math.Max(0f, Math.Min(a.Max.Y, b.Max.Y) - Math.Max(a.Min.Y, b.Min.Y));
+        float oz = Math.Max(0f, Math.Min(a.Max.Z, b.Max.Z) - Math.Max(a.Min.Z, b.Min.Z));
+        return ox * oy * oz;
     }
 
     private static ClothingSlot? GetHitSlot(BoundingBox bounds, Vector3 hitPoint)

@@ -14,47 +14,29 @@ internal static class ArmArmorSlot
     internal const ClothingSlot Arms = (ClothingSlot)4;
 
     private const string PatchOwner = "LivingWilds.ArmArmorSlot";
-    private const string WidgetName = "LivingWilds.ArmArmorSlot";
+    private const string LeftWidgetName = "LivingWilds.ArmArmorSlot.Left";
+    private const string RightWidgetName = "LivingWilds.ArmArmorSlot.Right";
     private static bool _installed;
 
     internal static int GetSlotCount(ComponentClothing clothing) => clothing is DrinkClothing ? 5 : 4;
 
-    internal static bool IsArmArmor(Block block, int value) =>
-        block is ClothingBlock && block.GetClothingData(Terrain.ExtractData(value))?.Slot == Arms;
-
-    internal static void AddWidget(ClothingWidget widget)
+    private static InventorySlotWidget CreateArmSlot(string name, DrinkClothing clothing, bool hideHealthBar)
     {
-        if (!_installed || widget.m_componentPlayer.ComponentClothing is not DrinkClothing clothing ||
-            widget.m_vitalStatsButton.ParentWidget?.ParentWidget is not CanvasWidget controls ||
-            controls.Children.Any(child => child.Name == WidgetName))
-            return;
-
-        // The original controls are centered, leaving space below the sleep button.
-        var panel = new CanvasWidget { Name = WidgetName, Size = new Vector2(70f, 66f) };
-        controls.Children.Add(panel);
-        controls.SetWidgetPosition(panel, new Vector2(0f, 214f));
-
-        var label = new LabelWidget
-        {
-            Text = "手臂",
-            Color = new Color(255, 255, 255, 192),
-            HorizontalAlignment = WidgetAlignment.Center,
-            VerticalAlignment = WidgetAlignment.Near,
-            IsHitTestVisible = false
-        };
-        panel.Children.Add(label);
-
         var slot = new InventorySlotWidget
         {
-            Size = new Vector2(44f, 44f),
+            Name = name,
+            Size = new Vector2(52f, 100f),
+            BevelColor = Color.Transparent,
+            CenterColor = Color.Transparent,
             HideEditOverlay = true,
-            HideFoodOverlay = true,
             HideInteractiveOverlay = true,
-            HideHealthBar = clothing.m_subsystemGameInfo.WorldSettings.GameMode == GameMode.Creative
+            HideFoodOverlay = true,
+            HideHighlightRectangle = true,
+            HideBlockIcon = true,
+            HideHealthBar = hideHealthBar
         };
         slot.AssignInventorySlot(clothing, (int)Arms);
-        panel.Children.Add(slot);
-        panel.SetWidgetPosition(slot, new Vector2(13f, 22f));
+        return slot;
     }
 
     internal static void Install()
@@ -94,10 +76,31 @@ internal static class ArmArmorSlot
             transpiler: new HarmonyMethod(typeof(ArmArmorSlot), nameof(IncludeArmUpdates)));
         harmony.Patch(AccessTools.DeclaredMethod(typeof(ComponentClothing), nameof(ComponentClothing.UpdateRenderTargets)),
             transpiler: new HarmonyMethod(typeof(ArmArmorSlot), nameof(IncludeArmTextures)));
+        harmony.Patch(AccessTools.DeclaredConstructor(typeof(ClothingWidget), [typeof(ComponentPlayer)]),
+            postfix: new HarmonyMethod(typeof(ArmArmorSlot), nameof(OnClothingWidgetCreated)));
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void RemovePatches() => new Harmony(PatchOwner).UnpatchAll(PatchOwner);
+
+    private static void OnClothingWidgetCreated(ClothingWidget __instance)
+    {
+        if (__instance.m_componentPlayer.ComponentClothing is not DrinkClothing clothing ||
+            __instance.m_clothingStack.ParentWidget is not CanvasWidget clothingArea ||
+            clothingArea.Children.Any(child => child.Name is LeftWidgetName or RightWidgetName))
+            return;
+
+        // Place transparent arm hit-zones over both arms beside the torso, matching the native clothing slots.
+        bool hideHealthBar = clothing.m_subsystemGameInfo.WorldSettings.GameMode == GameMode.Creative;
+        var leftArm = CreateArmSlot(LeftWidgetName, clothing, hideHealthBar: true);
+        var rightArm = CreateArmSlot(RightWidgetName, clothing, hideHealthBar);
+        rightArm.m_healthBarWidget.HorizontalAlignment = WidgetAlignment.Far;
+
+        clothingArea.Children.InsertAfter(__instance.m_clothingStack, leftArm);
+        clothingArea.SetWidgetPosition(leftArm, new Vector2(0f, 72f));
+        clothingArea.Children.InsertAfter(leftArm, rightArm);
+        clothingArea.SetWidgetPosition(rightArm, new Vector2(108f, 72f));
+    }
 
     private static void ExpandSlotCount(ComponentClothing __instance, ref int __result)
     {
@@ -138,9 +141,17 @@ internal static class ArmArmorSlot
     {
         var code = instructions.ToList();
         FieldInfo innerOrder = AccessTools.Field(typeof(ComponentClothing), nameof(ComponentClothing.m_innerSlotsOrder));
-        int index = Enumerable.Range(0, code.Count).Single(i => code[i].LoadsField(innerOrder));
-        code.InsertRange(index + 1, [new CodeInstruction(OpCodes.Ldarg_0),
-            CodeInstruction.Call(typeof(ArmArmorSlot), nameof(AppendArmTextureSlot))]);
+        FieldInfo outerOrder = AccessTools.Field(typeof(ComponentClothing), nameof(ComponentClothing.m_outerSlotsOrder));
+        int[] indices =
+        [
+            Enumerable.Range(0, code.Count).Single(i => code[i].LoadsField(innerOrder)),
+            Enumerable.Range(0, code.Count).Single(i => code[i].LoadsField(outerOrder))
+        ];
+        foreach (int index in indices.OrderByDescending(i => i))
+        {
+            code.InsertRange(index + 1, [new CodeInstruction(OpCodes.Ldarg_0),
+                CodeInstruction.Call(typeof(ArmArmorSlot), nameof(AppendArmTextureSlot))]);
+        }
         return code;
     }
 

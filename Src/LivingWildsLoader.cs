@@ -142,9 +142,6 @@ public sealed class LivingWildsLoader : ModLoader
             player.Entity.Project != world.Project || player.PlayerData.GameWidget is null)
             return;
 
-        if (gui.ModalPanelWidget is ClothingWidget clothing)
-            ArmArmorSlot.AddWidget(clothing);
-
         if (player.ComponentHealth.Health > 0f && world.Injuries.TryGet(player, out InjurySnapshot injuries))
             InjuryHud.Refresh(gui, injuries);
 

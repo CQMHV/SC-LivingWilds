@@ -30,12 +30,6 @@ public sealed class DrinkClothing : ComponentClothing
     public override int GetSlotProcessCapacity(int slotIndex, int value)
     {
         Block block = BlocksManager.Blocks[Terrain.ExtractContents(value)];
-        bool armArmor = ArmArmorSlot.IsArmArmor(block, value);
-        if (slotIndex == (int)ArmArmorSlot.Arms)
-            return armArmor && GetSlotCount(slotIndex) == 0 ? 1 : 0;
-        if (armArmor)
-            return 0;
-
         return Consumables.Resolve(value, block).IsEdible ? 1 : base.GetSlotProcessCapacity(slotIndex, value);
     }
 
@@ -43,20 +37,6 @@ public sealed class DrinkClothing : ComponentClothing
         int value, int count, int processCount, out int processedValue, out int processedCount)
     {
         Block block = BlocksManager.Blocks[Terrain.ExtractContents(value)];
-        bool armArmor = ArmArmorSlot.IsArmArmor(block, value);
-        if (slotIndex == (int)ArmArmorSlot.Arms || armArmor)
-        {
-            if (slotIndex == (int)ArmArmorSlot.Arms && armArmor && GetSlotCount(slotIndex) == 0 && processCount == 1)
-                base.ProcessSlotItems(sourceInventory, sourceSlotIndex, slotIndex, value, count, processCount,
-                    out processedValue, out processedCount);
-            else
-            {
-                processedValue = value;
-                processedCount = processCount;
-            }
-            return;
-        }
-
         Consumable item = Consumables.Resolve(value, block);
         if (!item.IsEdible)
         {

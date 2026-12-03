@@ -53,7 +53,7 @@ internal static class ArmGuards
                     Index = guard.Index,
                     DisplayIndex = displayIndex++,
                     DisplayName = guard.Name,
-                    Description = $"{guard.Name}保护双臂，穿在独立的手臂装备槽。",
+                    Description = $"{guard.Name}保护双臂，穿戴在手臂部位。",
                     Slot = ArmArmorSlot.Arms,
                     ArmorProtection = source.ArmorProtection,
                     Sturdiness = source.Sturdiness,

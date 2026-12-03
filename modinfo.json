@@ -1,7 +1,7 @@
 {
     "Name": "荒野生息（Living Wilds）",
     "PackageName": "LivingWilds",
-    "Version": "0.2.0",
+    "Version": "0.3.0",
     "ApiVersion": "1.42",
     "ScVersion": "2.4.0.0-ljx26.06.19",
     "Description": "添加水分、温度影响下的食物腐烂、烹饪与尸体机制，并扩展按部位命中的护甲、伤口、流血与医疗。适用于经典联机版 Net_x26.06.19。",

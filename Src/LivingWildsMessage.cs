@@ -89,7 +89,8 @@ public sealed class LivingWildsMessage : IPackage
             writer.Write(_injuries.Torso);
             writer.Write(_injuries.LeftArm);
             writer.Write(_injuries.RightArm);
-            writer.Write(_injuries.LowerBody);
+            writer.Write(_injuries.LeftLeg);
+            writer.Write(_injuries.RightLeg);
             writer.Write(_injuries.DamagedMask);
             writer.Write(_injuries.WoundMask);
         }
@@ -121,7 +122,7 @@ public sealed class LivingWildsMessage : IPackage
             _injuryPlayer = reader.ReadGuid();
             _injuryEntityId = reader.ReadUInt16();
             _injuries = new InjurySnapshot(reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(),
-                reader.ReadSingle(), reader.ReadSingle(), reader.ReadByte(), reader.ReadByte());
+                reader.ReadSingle(), reader.ReadSingle(), reader.ReadSingle(), reader.ReadByte(), reader.ReadByte());
         }
         if (_operation is Operation.TreatmentRequest or Operation.SprintState)
         {

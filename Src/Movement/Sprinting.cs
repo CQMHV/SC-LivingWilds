@@ -294,7 +294,7 @@ internal static class Sprinting
         if (player.ComponentBody.TargetCrouchFactor > 0f || player.ComponentBody.IsSneaking)
             return "潜行时无法奔跑。";
         if (!InjuryEffects.CanSprint(player))
-            return "腿脚损坏，无法奔跑。";
+            return "腿部损坏，无法奔跑。";
         if (IsInWater(player.ComponentBody))
             return "水中无法奔跑。";
         if (UsesStamina(player) && player.ComponentVitalStats.Stamina <= MinEnableStamina)

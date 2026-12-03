@@ -14,18 +14,18 @@ namespace LivingWilds;
 internal static class InjuryEffects
 {
     private const string PatchOwner = "LivingWilds.InjuryEffects";
-    private const float HeadHitChancePenalty = 0.20f;
+    internal const float HeadHitChancePenalty = 0.20f;
     private const float HealthPenaltyPerPart = 0.10f;
     private const float DamagedArmPenalty = 0.25f;
-    private const float DamagedWalkingPenalty = 0.25f;
+    internal const float DamagedWalkingPenalty = 0.25f;
     private const float TreatmentMovementPenalty = 0.25f;
-    private const float DamagedTorsoRecoveryFactor = 0.60f;
+    internal const float DamagedTorsoRecoveryFactor = 0.60f;
     private static bool _installed;
 
     internal static void ModifyMelee(ComponentMiner miner, ref float attackPower, ref float playerProbability)
     {
         InjurySnapshot injuries = GetInjuries(miner.ComponentPlayer);
-        attackPower *= ArmEfficiency(injuries);
+        attackPower *= GetArmEfficiency(injuries);
         if (injuries.IsDamaged(InjuryRegion.Head))
             playerProbability = Math.Clamp(playerProbability - HeadHitChancePenalty, 0f, 1f);
     }
@@ -35,7 +35,14 @@ internal static class InjuryEffects
             (injuries.IsDamaged(InjuryRegion.Torso) ? 1 : 0));
 
     internal static bool CanSprint(ComponentPlayer player)
-        => !GetInjuries(player).IsDamaged(InjuryRegion.LowerBody);
+    {
+        InjurySnapshot injuries = GetInjuries(player);
+        return !injuries.IsDamaged(InjuryRegion.LeftLeg) && !injuries.IsDamaged(InjuryRegion.RightLeg);
+    }
+
+    internal static float GetWalkingPenalty(InjurySnapshot injuries)
+        => DamagedWalkingPenalty * ((injuries.IsDamaged(InjuryRegion.LeftLeg) ? 1 : 0) +
+            (injuries.IsDamaged(InjuryRegion.RightLeg) ? 1 : 0));
 
     internal static void ClampHealth(ComponentPlayer player)
     {
@@ -100,13 +107,13 @@ internal static class InjuryEffects
             ? world.Injuries.Get(player)
             : InjurySnapshot.Healthy;
 
-    private static float ArmEfficiency(InjurySnapshot injuries)
+    internal static float GetArmEfficiency(InjurySnapshot injuries)
         => 1f - DamagedArmPenalty * ((injuries.IsDamaged(InjuryRegion.LeftArm) ? 1 : 0) +
             (injuries.IsDamaged(InjuryRegion.RightArm) ? 1 : 0));
 
     private static void ScaleDigTime(ComponentMiner __instance, ref float __result)
     {
-        __result /= ArmEfficiency(GetInjuries(__instance.ComponentPlayer));
+        __result /= GetArmEfficiency(GetInjuries(__instance.ComponentPlayer));
     }
 
     private static IEnumerable<CodeInstruction> AdjustNormalMovementSpeed(IEnumerable<CodeInstruction> instructions)
@@ -160,8 +167,8 @@ internal static class InjuryEffects
 
     private static float ScaleWalkingSpeed(float speed, ComponentPlayer? player)
     {
-        float legPenalty = GetInjuries(player).IsDamaged(InjuryRegion.LowerBody) ? DamagedWalkingPenalty : 0f;
-        return speed * (1f - legPenalty - GetTreatmentMovementPenalty(player)) * Sprinting.GetSpeedMultiplier(player);
+        float legPenalty = GetWalkingPenalty(GetInjuries(player));
+        return speed * Math.Max(0f, 1f - legPenalty - GetTreatmentMovementPenalty(player)) * Sprinting.GetSpeedMultiplier(player);
     }
 
     private static float ScaleTreatmentSpeed(float speed, ComponentPlayer? player)

@@ -15,7 +15,8 @@ internal static class InjuryHud
         (InjuryRegion.Torso, "躯干"),
         (InjuryRegion.RightArm, "右臂"),
         (InjuryRegion.LeftArm, "左臂"),
-        (InjuryRegion.LowerBody, "腿脚")
+        (InjuryRegion.LeftLeg, "左腿"),
+        (InjuryRegion.RightLeg, "右腿")
     ];
 
     internal static readonly Color DamagedColor = new(255, 114, 103);

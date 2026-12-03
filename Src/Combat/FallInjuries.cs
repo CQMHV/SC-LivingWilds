@@ -62,14 +62,27 @@ internal static class FallInjuries
     {
         var code = instructions.ToList();
         MethodInfo resilience = AccessTools.DeclaredPropertyGetter(typeof(ComponentHealth), nameof(ComponentHealth.FallResilience));
+        FieldInfo wasStanding = AccessTools.DeclaredField(typeof(ComponentHealth), "m_wasStanding");
         MethodInfo injure = AccessTools.DeclaredMethod(typeof(ComponentHealth), nameof(ComponentHealth.Injure));
         int fallCalculation = code.FindLastIndex(instruction => instruction.Calls(resilience));
-        int call = code.FindIndex(fallCalculation + 1, instruction => instruction.Calls(injure));
-        if (fallCalculation < 0 || call < 0)
-            throw new InvalidOperationException("Could not locate the native fall damage call.");
+        int fallEnd = fallCalculation >= 0
+            ? code.FindIndex(fallCalculation + 1, instruction => instruction.StoresField(wasStanding))
+            : -1;
+        if (fallCalculation < 0 || fallEnd < 0)
+            throw new InvalidOperationException("Could not locate the native fall damage block.");
 
-        code[call] = CodeInstruction.Call(typeof(FallInjuries), nameof(InjureFall))
-            .MoveLabelsFrom(code[call]).MoveBlocksFrom(code[call]);
+        // ComponentHealth.Update has separate fall Injure calls for WorkType.Local and WorkType.Server.
+        int replaced = 0;
+        for (int i = fallCalculation + 1; i < fallEnd; i++)
+        {
+            if (!code[i].Calls(injure))
+                continue;
+            code[i] = CodeInstruction.Call(typeof(FallInjuries), nameof(InjureFall))
+                .MoveLabelsFrom(code[i]).MoveBlocksFrom(code[i]);
+            replaced++;
+        }
+        if (replaced == 0)
+            throw new InvalidOperationException("Could not locate any native fall damage call.");
         return code;
     }
 

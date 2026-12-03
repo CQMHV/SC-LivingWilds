@@ -51,6 +51,35 @@ internal static class ArmHitRegion
         return leftDistance < rightDistance ? InjuryRegion.LeftArm : InjuryRegion.RightArm;
     }
 
+    internal static InjuryRegion GetLegHit(ComponentBody target, Vector3 hitPoint, Vector3 hitDirection)
+    {
+        float standingHeight = target.BoxSize.Y;
+        float height = target.StanceBoxSize.Y;
+        float yaw = target.Rotation.ToYawPitchRoll().X;
+        if (!float.IsFinite(standingHeight) || standingHeight <= 0f || !float.IsFinite(height) || height <= 0f ||
+            !float.IsFinite(yaw) || !IsFinite(hitPoint) || !IsFinite(hitDirection))
+            return InjuryRegion.LeftLeg;
+
+        Matrix worldToBody = Matrix.CreateRotationY(-yaw);
+        Vector3 origin = Vector3.TransformNormal(hitPoint - target.Position, worldToBody);
+        Vector3 direction = Vector3.TransformNormal(hitDirection, worldToBody);
+
+        float legOuter = standingHeight * ShoulderOffset;
+        float bodyDepth = standingHeight * BodyHalfDepth;
+        float legTop = height * 0.50f;
+        var leftLeg = new BoundingBox(new Vector3(-legOuter, 0f, -bodyDepth), new Vector3(0f, legTop, bodyDepth));
+        var rightLeg = new BoundingBox(new Vector3(0f, 0f, -bodyDepth), new Vector3(legOuter, legTop, bodyDepth));
+
+        var ray = new Ray3(origin, direction);
+        float leftDistance = ray.Intersection(leftLeg) ?? float.PositiveInfinity;
+        float rightDistance = ray.Intersection(rightLeg) ?? float.PositiveInfinity;
+        if (leftDistance < rightDistance)
+            return InjuryRegion.LeftLeg;
+        if (rightDistance < leftDistance)
+            return InjuryRegion.RightLeg;
+        return origin.X < 0f ? InjuryRegion.LeftLeg : InjuryRegion.RightLeg;
+    }
+
     private static bool IsFinite(Vector3 value) =>
         float.IsFinite(value.X) && float.IsFinite(value.Y) && float.IsFinite(value.Z);
 }

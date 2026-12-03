@@ -128,7 +128,7 @@ internal static class ArmorHits
                     ? ArmHitRegion.GetArmHit(target, hitPoint, hitDirection)
                     : InjuryRegion.None;
                 _hit = arm == InjuryRegion.None
-                    ? (clothing, slot, GetInjuryRegion(slot))
+                    ? (clothing, slot, GetInjuryRegion(slot, target, hitPoint, hitDirection))
                     : (clothing, ArmArmorSlot.Arms, arm);
             }
             float remaining = clothing.ApplyArmorProtection(attackPower);
@@ -151,25 +151,31 @@ internal static class ArmorHits
         // The original torso interval is 30–90%. Give its upper 20 points to the arms.
         ClothingSlot animalSlot = originalSlot == ClothingSlot.Torso && roll >= AnimalArmRollStart &&
             clothing.m_clothes.ContainsKey(ArmArmorSlot.Arms) ? ArmArmorSlot.Arms : originalSlot;
-        InjuryRegion region = animalSlot == ArmArmorSlot.Arms
-            ? (roll < 0.80f ? InjuryRegion.LeftArm : InjuryRegion.RightArm)
-            : GetInjuryRegion(animalSlot);
+        InjuryRegion region = animalSlot switch
+        {
+            ArmArmorSlot.Arms => roll < 0.80f ? InjuryRegion.LeftArm : InjuryRegion.RightArm,
+            ClothingSlot.Legs => roll < 0.20f ? InjuryRegion.LeftLeg : InjuryRegion.RightLeg,
+            ClothingSlot.Feet => roll < 0.05f ? InjuryRegion.LeftLeg : InjuryRegion.RightLeg,
+            ClothingSlot.Head => InjuryRegion.Head,
+            ClothingSlot.Torso => InjuryRegion.Torso,
+            _ => InjuryRegion.None
+        };
         _hit = (clothing, animalSlot, region);
         return animalSlot;
     }
 
-    private static InjuryRegion GetInjuryRegion(ClothingSlot slot) => slot switch
+    private static InjuryRegion GetInjuryRegion(ClothingSlot slot, ComponentBody target, Vector3 hitPoint, Vector3 hitDirection) => slot switch
     {
         ClothingSlot.Head => InjuryRegion.Head,
         ClothingSlot.Torso => InjuryRegion.Torso,
-        ClothingSlot.Legs or ClothingSlot.Feet => InjuryRegion.LowerBody,
+        ClothingSlot.Legs or ClothingSlot.Feet => ArmHitRegion.GetLegHit(target, hitPoint, hitDirection),
         _ => InjuryRegion.None
     };
 
     private static float ScaleHealthDamage(float damage, InjuryRegion region) => damage * (region switch
     {
         InjuryRegion.Head => 1.5f,
-        InjuryRegion.LeftArm or InjuryRegion.RightArm or InjuryRegion.LowerBody => 0.75f,
+        InjuryRegion.LeftArm or InjuryRegion.RightArm or InjuryRegion.LeftLeg or InjuryRegion.RightLeg => 0.75f,
         _ => 1f
     });
 
